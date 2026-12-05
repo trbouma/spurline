@@ -37,6 +37,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Externally visible ws:// or wss:// relay URL.",
     )
     commands = parser.add_subparsers(dest="command")
+    pq_key = commands.add_parser("pq-keygen", help="Create a private ML-DSA-44 witness key file.")
+    pq_key.add_argument("--file", type=Path, required=True)
+    pq_key.add_argument("--liboqs-path", type=Path, required=True)
+    pq_key.add_argument("--algorithm", choices=['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'], default='ML-DSA-44')
     operator = commands.add_parser("operator", help="Offline signing with an external operator key.")
     signing = operator.add_subparsers(dest="operator_action", required=True)
     for name in ("sign-commissioning", "sign-witness"):
@@ -138,6 +142,14 @@ def witness_command(args, settings):
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == "pq-keygen":
+        from .pq import generate_witness_key, load_backend
+        try:
+            result = generate_witness_key(args.file, load_backend(args.liboqs_path), algorithm=args.algorithm)
+        except (OSError, ValueError, RuntimeError) as exc:
+            parser.exit(1, f"Error: {exc}\n")
+        print(json.dumps(result, indent=2))
+        return
     if args.command == "operator":
         from .operator_signing import sign
         try:

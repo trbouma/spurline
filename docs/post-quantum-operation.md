@@ -1,0 +1,191 @@
+---
+title: Post Quantum Records and Receipts
+description: Enable experimental ML-DSA-44 records and operator-authorized PQ witness receipts.
+---
+
+# Post Quantum Records and Receipts
+
+Spurline can optionally accept ML-DSA-44/65/87 signed records and issue ML-DSA
+observation receipts. Both use the Stroma backend and wire convention already
+used by PQRelay. Classical operation remains the default; no PQ library is loaded
+unless explicitly enabled. PQ mode requires signature verification.
+
+The signing profile follows the revised [NIP-PQ draft](https://github.com/trbouma/nips/blob/pqc/PQ.md).
+Without an `alg` tag, exact public-key length selects Schnorr or ML-DSA-44 as
+before. A present tag is authoritative and must be exactly one two-element tag,
+using `schnorr`, `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`. Unknown, malformed,
+duplicate, or mismatched tags fail without fallback. ML-DSA-65/87 require an
+explicit tag. Kind numbers remain 0 through 65535 and never select the algorithm.
+Receipt v4 is a separate application schema. The `alg` declaration is covered
+by the signature like every other tag. The draft's illustrative `delegation-signing`
+tag is not interpreted as authority by Spurline.
+
+This is an experimental, nonstandard event extension. Standard Nostr clients
+may reject these events. It provides signatures, not encryption. The protocol
+signs a SHA-256 event digest, so its security includes that hash construction.
+It is not a claim of FIPS certification or complete quantum-resistant identity:
+service commissioning and operator authorization still use classical signatures.
+
+## Enable record acceptance
+
+Install `poetry install --extras pq`. Provision native liboqs 0.16.0 separately,
+with ML-DSA-44/65/87 and ML-KEM-768 enabled. Older 44-only native builds retain
+44 support but cannot validate the additional schemes; they never fall back.
+Spurline tracks Stroma's `main` branch. The lockfile records the resolved commit
+for reproducible installs, alongside liboqs-python 0.16.0.2. Run
+`poetry update stroma-nostr` to adopt a newer Stroma commit, then test and commit
+the updated lockfile before deployment.
+No native dependency is downloaded or compiled at application startup.
+
+```bash
+export SPURLINE_PQ_ENABLED=true
+export SPURLINE_PQ_LIBOQS_PATH=/absolute/path/to/liboqs.dylib
+poetry run spurline --host 127.0.0.1 --port 8780 --database ./data/spurline.sqlite3
+```
+
+Linux uses the corresponding absolute `.so` path. Missing or incompatible
+dependencies fail startup; Spurline does not silently fall back to unverified
+acceptance. `/info` advertises the extension separately from supported NIPs.
+
+The wire profile is `nostr-ml-dsa-44-event-id-v1`: public keys are 1,312 bytes,
+signatures are 2,420 bytes, and both are lowercase hexadecimal. The event ID is
+SHA-256 of the usual canonical event serialization. ML-DSA signs the 32 decoded
+ID bytes with an empty context, using ordinary ML-DSA, not its prehash mode.
+The corresponding profiles for explicit tags are `nostr-ml-dsa-65-event-id-v1`
+(1,952-byte public key, 3,309-byte signature) and `nostr-ml-dsa-87-event-id-v1`
+(2,592-byte public key, 4,627-byte signature). All sign raw event-ID bytes with
+an empty context. Falcon and other profiles are rejected.
+
+Complete 64-character classical authors and 2,624/3,904/5,184-character PQ authors match
+exactly in both historical queries and live subscriptions. Other accepted lengths
+use prefix matching. A 64-character value is never a prefix of a PQ author.
+Ordinary relay deletion semantics still apply; this feature does not implement
+the separate append-only identity-anchor proposal or decide which authors to trust.
+Spurline's existing store also does not implement latest-event selection for
+replaceable/addressable events. This integration does not add that behavior or
+claim complete NIP-01/NIP-PQ conformance. Full keys are preserved in events and
+tags; application-defined delegations remain outside the relay's authority model.
+
+## Enable PQ witness receipts
+
+First commission the service using its existing classical service identity.
+Generate a separate persistent PQ receipt key:
+
+```bash
+poetry run spurline pq-keygen --file ./data/witness-pq.json \
+  --liboqs-path /absolute/path/to/liboqs.dylib
+```
+
+The command prints only the public key and profile, creates the private file
+with mode `0600`, and refuses to overwrite an existing file. Back up this key
+securely; never commit or publish the file. The runtime user must own/read it.
+Loading checks the public/private pair before serving requests.
+
+Add these exact lines to the public witness policy, replacing the placeholder
+with the complete public key printed by key generation:
+
+```text
+Spurline-Receipt-Profile: ml-dsa-44-v4
+Spurline-Receipt-Public-Key: FULL_LOWERCASE_HEX_PUBLIC_KEY
+```
+
+Retain the clock-policy marker required by your chosen mode: no clock marker
+for bounded mode, `Spurline-Clock-Profile: operational-v1` for operational mode,
+or `Spurline-Clock-Profile: system-v1` for system mode. Complete the normal
+[witness authorization workflow](witness-operator-runbook.md), including operator
+approval of the exact policy bytes. For an existing grant, request and authorize
+a renewal containing the new policy. The signed policy digest binds the PQ key
+to the commissioned service; local key configuration alone grants no authority.
+
+Set the following in addition to record acceptance configuration:
+
+```bash
+export SPURLINE_WITNESS_ENABLED=true
+export SPURLINE_PQ_WITNESS_KEY_FILE=/absolute/path/to/witness-pq.json
+```
+
+Keep the existing service secret and clock configuration. The witness now issues
+v4 receipts for eligible classical AND PQ OpenETR subjects (kinds 1415 and 1416).
+Without a configured PQ witness key, ordinary classical witnessing continues;
+PQ records are stored but do not receive classical v1-v3 receipts.
+
+Changing keys requires a matching operator-approved policy renewal and restart.
+Pending jobs are bound to their original authorization, policy and signing key;
+they are not reinterpreted under a replacement key. Expiry, revocation, local
+suspension, clock health and issuance deadlines continue to gate signing.
+There is no historical backfill and receipts do not recursively trigger receipts.
+
+## Receipt v4
+
+The outer event remains experimental kind 1418 but has an ML-DSA-44 public key
+and signature. Its tag marker is `spurline-observation-receipt-v4`.
+The canonical JSON body retains the v1 common fields and adds:
+
+| Field | Value |
+| --- | --- |
+| `schema_version` | `4` |
+| `receipt_profile` | `nostr-ml-dsa-44-event-id-v1` |
+| `subject_profile` | Classical profile or `nostr-ml-dsa-44-event-id-v1` |
+| `witness_service_pubkey` | Classical public key of the commissioned service |
+| `clock_mode` | `bounded`, `operational`, or `system` |
+
+`clock_uncertainty_ms` is numeric only for bounded mode; it is null for the
+other modes and makes no numeric UTC-accuracy claim. V4 does not reuse the
+v2/v3 `clock_accuracy` or `clock_basis` fields; `clock_mode` is explicit.
+The signed-subject digest retains the domain-separated commitment to the event
+ID and exact signature bytes, including a PQ subject's full signature.
+
+`verify_receipt(..., pq_backend=backend)` verifies structure, signatures and
+subject linkage. After independently checking the commissioning/authorization
+chain, lifecycle and time window, consumers can use `verify_pq_policy_binding`
+to check the receipt key against the approved policy and service public key.
+Neither helper establishes trust in an operator supplied by an untrusted peer.
+PQ receipts do not upgrade the subject's original signature or the classical
+authorization chain to post-quantum security.
+
+## Docker
+
+The default image remains classical. Set `SPURLINE_BUILD_TARGET=runtime-pq` and
+`SPURLINE_PQ_ENABLED=true` in the deployment `.env`, then rebuild on the target
+machine using the usual refresh script. The PQ target builds the same pinned
+liboqs commit as PQRelay and checks that Stroma can load it at build time.
+The container library path is `/opt/liboqs/lib/liboqs.so`.
+
+Generate a key using the PQ image, with the service's existing data volume:
+
+```bash
+docker compose run --rm --no-deps spurline spurline pq-keygen \
+  --file /data/witness-pq.json --liboqs-path /opt/liboqs/lib/liboqs.so
+```
+
+Then set `SPURLINE_PQ_WITNESS_KEY_FILE=/data/witness-pq.json`, approve its public
+key in the policy, and recreate the service. The key stays in the data volume,
+never in the image or an environment-variable secret.
+
+## Limits and verification
+
+Application messages default to 1 MiB, subscriptions to 64 per connection, and
+concurrent event verification to four tasks. Excess verification is rejected
+with a retryable `rate-limited:` response instead of an unbounded work queue.
+Verification runs off the event loop. Deployments should also set transport
+message limits and connection limits at their server/proxy boundary.
+
+Run the normal test suite for classical regressions and wiring tests. To include
+real ML-DSA tests, explicitly provide the trusted native library:
+
+```bash
+SPURLINE_TEST_LIBOQS_PATH=/absolute/path/to/liboqs.dylib \
+poetry run pytest -q
+```
+
+`tests/fixtures/nip-pq-event.json` contains a complete public event vector with
+canonical serialization, ID, public key and signature. Its generating secret
+key is not retained. Native tests cover malformed length/encoding pairs, tampered
+fields, a signed incorrect ID, a nonempty context, and signing the hex ID instead
+of its raw bytes.
+
+For bidirectional tests against the sibling PQRelay checkout, additionally set
+`SPURLINE_TEST_PQRELAY_SOURCE=/path/to/pqrelay` and optionally
+`SPURLINE_TEST_PQRELAY_PYTHON=/path/to/pqrelay/.venv/bin/python` to use its existing
+Monstr environment. These integration tests verify actual wire
+compatibility; they are not a cryptographic security audit.

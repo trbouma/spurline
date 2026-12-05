@@ -22,6 +22,7 @@ from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
 from .automatic_witness import AutomaticWitness
 from .storage import EventStorage, SQLiteStorage, StorageError
+from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 
 logger = logging.getLogger(__name__)
 
@@ -29,10 +30,14 @@ SubscriptionMap = dict[str, list[dict[str, Any]]]
 
 
 class RelayService:
-    def __init__(self, store: EventStorage, *, verify_signatures: bool = True) -> None:
+    def __init__(self, store: EventStorage, *, verify_signatures: bool = True,
+                 pq_backend=None, max_message_bytes=1048576, verification_concurrency=4) -> None:
         self.store = store
         self.verify_signatures = verify_signatures
         self.witness = None
+        self.pq_backend = pq_backend
+        self.max_message_bytes = max_message_bytes
+        self.verifications = asyncio.Semaphore(verification_concurrency)
         self.connections: dict[WebSocket, SubscriptionMap] = {}
 
     async def connect(self, websocket: WebSocket) -> None:
@@ -43,6 +48,9 @@ class RelayService:
         self.connections.pop(websocket, None)
 
     async def handle_message(self, websocket: WebSocket, message: str) -> None:
+        if len(message) > self.max_message_bytes or len(message.encode('utf-8')) > self.max_message_bytes:
+            await websocket.close(code=1009)
+            raise WebSocketDisconnect(code=1009)
         try:
             payload = json.loads(message)
         except json.JSONDecodeError:
@@ -72,14 +80,40 @@ class RelayService:
         event_id = raw_event.get("id") if isinstance(raw_event, dict) else ""
 
         try:
-            event = validate_event(raw_event, verify_signature=self.verify_signatures)
+            if self.verifications.locked():
+                await websocket.send_json(["OK", event_id, False, "rate-limited: verification capacity reached"])
+                return
+            async with self.verifications:
+                task = asyncio.create_task(asyncio.to_thread(validate_event, raw_event,
+                    verify_signature=self.verify_signatures, pq_backend=self.pq_backend))
+                try:
+                    event = await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    # Native work cannot be cancelled: retain its admission slot until done.
+                    await task
+                    raise
+                if self.witness:
+                    task = asyncio.create_task(asyncio.to_thread(self.witness.accept, event))
+                    try:
+                        inserted = await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        await task
+                        raise
         except EventValidationError as exc:
             await websocket.send_json(["OK", event_id, False, f"invalid: {exc}"])
             return
+        except (StorageError, sqlite3.Error, OverflowError):
+            logger.exception("Witness storage failed")
+            await websocket.send_json(["OK", event_id, False, "error: storage could not confirm publication"])
+            return
+        except RuntimeError:
+            logger.exception("Signature backend failed")
+            await websocket.send_json(["OK", event_id, False, "error: signature backend unavailable"])
+            return
 
         try:
-            inserted = (await asyncio.to_thread(self.witness.accept, event)
-                        if self.witness else await self.store.save(event))
+            if not self.witness:
+                inserted = await self.store.save(event)
         except (StorageError, sqlite3.Error, OverflowError):
             logger.exception("Event storage failed")
             await websocket.send_json(["OK", event.id, False, "error: storage could not confirm publication"])
@@ -97,6 +131,9 @@ class RelayService:
             return
 
         subscription_id = payload[1]
+        if subscription_id not in self.connections[websocket] and len(self.connections[websocket]) >= 64:
+            await websocket.send_json(["CLOSED", subscription_id, "rate-limited: subscription limit reached"])
+            return
         self.connections[websocket].pop(subscription_id, None)
         try:
             filters = normalize_filters(payload[2:])
@@ -134,12 +171,19 @@ class RelayService:
 
 def create_app(settings: Settings | None = None, *, store: EventStorage | None = None) -> FastAPI:
     configured = settings or Settings.from_env()
+    pq_backend = load_backend(configured.pq_liboqs_path) if configured.pq_enabled else None
     store = store if store is not None else SQLiteStorage(configured.database_path)
-    relay = RelayService(store, verify_signatures=configured.verify_signatures)
+    relay = RelayService(store, verify_signatures=configured.verify_signatures, pq_backend=pq_backend,
+                         max_message_bytes=configured.max_message_bytes,
+                         verification_concurrency=configured.verification_concurrency)
     if configured.witness_enabled:
         if not isinstance(store, SQLiteStorage):
             raise ValueError("automatic witnessing currently requires SQLiteStorage")
-        relay.witness = AutomaticWitness(configured, store._store)
+        try:
+            relay.witness = AutomaticWitness(configured, store._store, pq_backend=pq_backend)
+        except Exception:
+            store._store.close()
+            raise
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -268,6 +312,11 @@ def relay_info(settings: Settings, *, status: dict[str, Any] | None = None) -> d
         "description": "A local-first relay for individuals and communities.",
         "software": "spurline",
         "version": __version__,
+        "post_quantum": {"enabled": settings.pq_enabled, "profile": PQ_PROFILE,
+                         "profiles": list(PQ_PROFILES.values()),
+                         "algorithm_selection": "signed-alg-tag-or-legacy-inference",
+                         "nonstandard_extension": True,
+                         "witness_signing": bool(settings.pq_witness_key_file)},
         "automatic_witness": {"configured": settings.witness_enabled,
                               "clock_mode": settings.witness_clock_mode,
                               "receipt_version": settings.witness_receipt_version,

@@ -4,6 +4,7 @@ services:
   spurline:
     build:
       context: .
+      target: "${SPURLINE_BUILD_TARGET:-runtime}"
     image: spurline:local
     container_name: spurline
     restart: unless-stopped
@@ -15,6 +16,11 @@ services:
       SPURLINE_PORT: 8080
       SPURLINE_DATABASE: /data/spurline.sqlite3
       SPURLINE_VERIFY_SIGNATURES: "${SPURLINE_VERIFY_SIGNATURES:-true}"
+      SPURLINE_PQ_ENABLED: "${SPURLINE_PQ_ENABLED:-false}"
+      SPURLINE_PQ_LIBOQS_PATH: "${SPURLINE_PQ_LIBOQS_PATH:-/opt/liboqs/lib/liboqs.so}"
+      SPURLINE_PQ_WITNESS_KEY_FILE: "${SPURLINE_PQ_WITNESS_KEY_FILE:-}"
+      SPURLINE_MAX_MESSAGE_BYTES: "${SPURLINE_MAX_MESSAGE_BYTES:-1048576}"
+      SPURLINE_VERIFICATION_CONCURRENCY: "${SPURLINE_VERIFICATION_CONCURRENCY:-4}"
       SPURLINE_PUBLIC_URL: "${SPURLINE_PUBLIC_URL:-}"
       SPURLINE_SERVICE_NSEC: "${SPURLINE_SERVICE_NSEC:-}"
       SPURLINE_SERVICE_MANAGEMENT: "${SPURLINE_SERVICE_MANAGEMENT:-independent}"

@@ -47,6 +47,7 @@ nav:
       - Witness Operator Runbook: witness-operator-runbook.md
       - Operator Signing CLI: operator-signing.md
       - Automatic Witness Operation: automatic-witness-operation.md
+      - Post Quantum Records and Receipts: post-quantum-operation.md
       - Simple System Clock Witnessing: system-clock-witness-setup.md
       - System Clock Witness Policy: policies/system-clock-witness-v1.md
       - Operational Witness Setup: operational-witness-setup.md

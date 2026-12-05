@@ -9,8 +9,11 @@ description: Proposed Stroma-backed validation of identity and attestation ancho
 
 Design proposal following a read-only implementation review on 2026-10-31,
 at Spurline revision `237e057c678e8a91f57051f6f25d0e1830c8cd9b`.
-No runtime code, dependencies, databases or deployment configuration were changed
-for this review. PQ event acceptance is **not implemented in Spurline**.
+That review made no runtime changes. Since then, opt-in PQ record acceptance and
+PQ witness receipt v4 have been implemented; see [Post Quantum Records and
+Receipts](post-quantum-operation.md). The append-only anchor admission and trust
+model below remains a proposal. The implementation inventory below records the
+original review, not the current runtime.
 
 The intended use is durable signed evidence: identity anchors, key bindings and
 attestations, rather than replacing all ordinary Nostr traffic. Recommend an

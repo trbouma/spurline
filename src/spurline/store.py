@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .events import StoredEvent
-from .filters import filter_limit, validate_filter_bounds
+from .filters import exact_key_length, filter_limit, validate_filter_bounds
 
 
 class EventStore:
@@ -87,12 +87,12 @@ class EventStore:
                         continue
                     prefixes = relay_filter[key]
                     conditions = []
-                    exact = [prefix for prefix in prefixes if len(prefix) == 64]
+                    exact = [prefix for prefix in prefixes if exact_key_length(key, prefix)]
                     if exact:
                         conditions.append(f"{column} IN (" + ",".join("?" for _ in exact) + ")")
                         parameters.extend(exact)
                     for prefix in prefixes:
-                        if len(prefix) == 64:
+                        if exact_key_length(key, prefix):
                             continue
                         else:
                             conditions.append(f"({column} >= ? AND {column} < ?)")

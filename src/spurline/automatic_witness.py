@@ -13,6 +13,8 @@ from .events import EventValidationError, StoredEvent, validate_event
 from .receipts import (RECEIPT_SCHEMA, SUBJECT_PROFILE, WITNESS_KIND,
                        receipt_tags, signed_event_digest, verify_receipt)
 from .witness import WitnessAuthorization
+from .pq import (PQ_PROFILES, CLASSICAL_PROFILE, event_profile, load_backend, load_witness_key,
+                 policy_allows_key, sign_event)
 
 logger = logging.getLogger(__name__)
 OPERATIONAL_POLICY_MARKER = 'Spurline-Clock-Profile: operational-v1'
@@ -73,12 +75,17 @@ class WitnessClock:
 
 
 class AutomaticWitness:
-    def __init__(self, settings, store):
+    def __init__(self, settings, store, *, pq_backend=None):
         self.settings, self.store = settings, store
         self.authority = WitnessAuthorization(settings)
         self.clock = WitnessClock(settings.witness_clock_file, settings.witness_clock_mode)
         self.lock = threading.Lock()
         self.stopping = asyncio.Event()
+        self.pq_backend = pq_backend
+        if settings.pq_enabled and self.pq_backend is None:
+            self.pq_backend = load_backend(settings.pq_liboqs_path)
+        self.pq_key = (load_witness_key(settings.pq_witness_key_file, self.pq_backend)
+                       if settings.pq_witness_key_file else None)
 
     def _view(self, db):
         service = self.authority.service
@@ -95,6 +102,11 @@ class AutomaticWitness:
                 and now + uncertainty < view['not_after'] * 1000)
 
     def _policy_allows_mode(self, view):
+        if self.pq_key and not policy_allows_key(view['evidence'].get('policy', ''), self.pq_key.public_key, self.pq_key.algorithm):
+            return False
+        if not self.pq_key and any(line.startswith('Spurline-Receipt-Profile:')
+                                  for line in view['evidence'].get('policy', '').splitlines()):
+            return False
         lines = view['evidence'].get('policy', '').splitlines()
         markers = {line for line in lines if line.startswith('Spurline-Clock-Profile:')}
         mode = self.settings.witness_clock_mode
@@ -107,8 +119,10 @@ class AutomaticWitness:
             return self.store.save(event)
         # Independent verification even when ordinary relay checks are disabled.
         try:
-            digest = signed_event_digest(event.to_dict())
+            digest = signed_event_digest(event.to_dict(), pq_backend=self.pq_backend)
         except (EventValidationError, CommissioningError):
+            return self.store.save(event)
+        if event_profile(event.to_dict()) != CLASSICAL_PROFILE and not self.pq_key:
             return self.store.save(event)
         with self.lock, self.authority.service.connection() as db:
             try:
@@ -125,6 +139,7 @@ class AutomaticWitness:
                        observed_at_ms=now, clock_uncertainty_ms=uncertainty,
                        authorization_event_id=view['authorization_event_id'],
                        witness_policy_digest=view['policy_sha256'],
+                       pq_receipt_pubkey=self.pq_key.public_key if self.pq_key else None,
                        witness_pubkey=Keys(priv_k=self.settings.service_nsec).public_key_hex())
             return self.store.save(event, witness_job=job, queue_limit=self.settings.witness_queue_limit)
 
@@ -144,6 +159,7 @@ class AutomaticWitness:
                         or job.get('receipt_version', 1) != self.settings.witness_receipt_version
                         or view['authorization_event_id'] != job['authorization_event_id']
                         or job['witness_pubkey'] != Keys(priv_k=self.settings.service_nsec).public_key_hex()
+                        or job.get('pq_receipt_pubkey') != (self.pq_key.public_key if self.pq_key else None)
                         or not self._within(view, now, uncertainty)
                         or now < job['observed_at_ms']
                         or now - job['observed_at_ms'] > self.settings.witness_max_delay_seconds * 1000):
@@ -158,18 +174,25 @@ class AutomaticWitness:
             body = {key: job[key] for key in ('signed_event_digest', 'observed_at_ms',
                     'clock_uncertainty_ms', 'authorization_event_id', 'witness_policy_digest')}
             version = job.get('receipt_version', 1)
-            body.update(schema=RECEIPT_SCHEMA, schema_version=version, subject_profile=SUBJECT_PROFILE,
+            body.update(schema=RECEIPT_SCHEMA, schema_version=version,
+                        subject_profile=event_profile(subject),
                         event_id=subject['id'], issued_at_ms=now,
                         validation='event-id-and-signature', observation_mode='live')
             if version in (2, 3):
                 body.update(clock_accuracy='unspecified', clock_basis=(
                     'system-clock' if version == 3 else 'ntp-synchronized-system-clock'))
-            event = Event(kind=WITNESS_KIND, created_at=now // 1000,
-                          content=canonical_json(body), tags=receipt_tags(subject, version))
-            event.sign(Keys(priv_k=self.settings.service_nsec))
-            receipt = event.data()
-            verify_receipt(receipt, subject)
-            self.store.save(validate_event(receipt, verify_signature=True), completed=digest)
+            if version == 4:
+                body.update(receipt_profile=PQ_PROFILES[self.pq_key.algorithm], witness_service_pubkey=job['witness_pubkey'],
+                            clock_mode=self.settings.witness_clock_mode)
+                receipt = sign_event(dict(kind=WITNESS_KIND, created_at=now // 1000,
+                    content=canonical_json(body), tags=receipt_tags(subject, version, self.pq_key.algorithm)), self.pq_key, self.pq_backend)
+            else:
+                event = Event(kind=WITNESS_KIND, created_at=now // 1000,
+                              content=canonical_json(body), tags=receipt_tags(subject, version))
+                event.sign(Keys(priv_k=self.settings.service_nsec))
+                receipt = event.data()
+            verify_receipt(receipt, subject, pq_backend=self.pq_backend)
+            self.store.save(validate_event(receipt, pq_backend=self.pq_backend), completed=digest)
 
     async def run(self, broadcast):
         failures = 0

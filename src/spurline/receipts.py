@@ -10,6 +10,8 @@ import json
 
 from .commissioning import CommissioningError, canonical_json
 from .events import validate_event
+from .pq import CLASSICAL_PROFILE, event_profile, policy_allows_key
+from stroma.event_algorithms import select_algorithm
 
 WITNESS_KIND = 1418  # Experimental local allocation, not a registered NIP.
 RECEIPT_SCHEMA = "org.spurline.observation-receipt"
@@ -19,9 +21,9 @@ DOMAIN = b"spurline.observed-signed-event.v1\x00"
 MAX_SAFE_INTEGER = 2**53 - 1
 
 
-def signed_event_digest(subject):
-    """Commit to a verified classical event ID AND its exact signature."""
-    validate_event(subject, verify_signature=True)
+def signed_event_digest(subject, *, pq_backend=None):
+    """Commit to a verified event ID AND its exact classical or PQ signature."""
+    validate_event(subject, verify_signature=True, pq_backend=pq_backend)
     for name in ("kind", "created_at"):
         value = subject[name]
         if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_SAFE_INTEGER:
@@ -29,21 +31,24 @@ def signed_event_digest(subject):
     return hashlib.sha256(DOMAIN + bytes.fromhex(subject["id"]) + bytes.fromhex(subject["sig"])).hexdigest()
 
 
-def receipt_tags(subject, version=1):
-    if type(version) is not int or version not in (1, 2, 3):
+def receipt_tags(subject, version=1, algorithm='ML-DSA-44'):
+    if type(version) is not int or version not in (1, 2, 3, 4):
         raise CommissioningError("unsupported receipt version")
-    return [["e", subject["id"]], ["p", subject["pubkey"]],
+    tags = [["e", subject["id"]], ["p", subject["pubkey"]],
             ["k", str(subject["kind"])], ["t", f"spurline-observation-receipt-v{version}"]]
+    if version == 4 and algorithm != 'ML-DSA-44':
+        tags.append(['alg', algorithm])
+    return tags
 
 
-def verify_receipt(receipt, subject):
+def verify_receipt(receipt, subject, *, pq_backend=None):
     """Return a structurally/cryptographically valid body; does NOT accept its time.
 
     Callers must separately validate commissioning, complete lifecycle evidence,
     policy, time bounds and their recognition of the commissioning authority.
     """
-    validate_event(receipt, verify_signature=True)
-    digest = signed_event_digest(subject)
+    validate_event(receipt, verify_signature=True, pq_backend=pq_backend)
+    digest = signed_event_digest(subject, pq_backend=pq_backend)
     if not isinstance(receipt["kind"], int) or isinstance(receipt["kind"], bool) or receipt["kind"] != WITNESS_KIND:
         raise CommissioningError("unsupported receipt kind")
     if not isinstance(subject["kind"], int) or isinstance(subject["kind"], bool) or subject["kind"] not in (1415, 1416):
@@ -58,14 +63,24 @@ def verify_receipt(receipt, subject):
     if not isinstance(body, dict):
         raise CommissioningError("receipt body must be an object")
     version = body.get("schema_version")
-    if type(version) is not int or version not in (1, 2, 3):
+    if type(version) is not int or version not in (1, 2, 3, 4):
         raise CommissioningError("unsupported receipt version")
     if version in (2, 3):
         fields |= {"clock_accuracy", "clock_basis"}
+    if version == 4:
+        fields |= {"receipt_profile", "witness_service_pubkey", "clock_mode"}
+        if (event_profile(receipt) == CLASSICAL_PROFILE or body.get("receipt_profile") != event_profile(receipt)
+                or body.get("clock_mode") not in ("bounded", "operational", "system")):
+            raise CommissioningError("v4 requires an ML-DSA-44 receipt and explicit clock mode")
+        public = body.get("witness_service_pubkey")
+        if not isinstance(public, str) or len(public) != 64 or any(c not in '0123456789abcdef' for c in public):
+            raise CommissioningError("invalid classical service binding")
+    elif len(receipt["pubkey"]) != 64 or len(subject["pubkey"]) != 64:
+        raise CommissioningError("PQ receipts and subjects require version 4")
     if set(body) != fields or canonical_json(body) != receipt["content"]:
         raise CommissioningError("receipt fields or canonical encoding do not match profile")
     if (body["schema"] != RECEIPT_SCHEMA or type(body["schema_version"]) is not int
-            or body["subject_profile"] != SUBJECT_PROFILE
+            or body["subject_profile"] != event_profile(subject)
             or body["validation"] != "event-id-and-signature"
             or body["observation_mode"] not in ("live", "backfill")):
         raise CommissioningError("unsupported receipt profile")
@@ -73,11 +88,14 @@ def verify_receipt(receipt, subject):
         if type(body[name]) is not int or not 0 <= body[name] <= MAX_SAFE_INTEGER:
             raise CommissioningError("receipt times must be nonnegative safe integers")
     uncertainty = body['clock_uncertainty_ms']
-    if version == 1:
+    if version == 1 or (version == 4 and body['clock_mode'] == 'bounded'):
         if type(uncertainty) is not int or not 0 <= uncertainty <= MAX_SAFE_INTEGER:
             raise CommissioningError("v1 requires a numeric clock uncertainty")
         if body['observed_at_ms'] + uncertainty > MAX_SAFE_INTEGER:
             raise CommissioningError("inconsistent receipt times")
+    elif version == 4:
+        if uncertainty is not None:
+            raise CommissioningError("operational/system v4 requires unspecified clock uncertainty")
     elif (uncertainty is not None or body['clock_accuracy'] != 'unspecified'
           or body['clock_basis'] != ('system-clock' if version == 3 else 'ntp-synchronized-system-clock')):
         raise CommissioningError("receipt requires explicit unspecified accuracy and matching clock basis")
@@ -89,7 +107,25 @@ def verify_receipt(receipt, subject):
         value = body[name]
         if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
             raise CommissioningError("invalid receipt evidence reference")
+    algorithm = select_algorithm(receipt['pubkey'], receipt['tags'])
+    expected_tags = receipt_tags(subject, version, algorithm)
+    # v4 permits either legacy untagged or explicit ML-DSA-44 receipts.
+    if version == 4 and algorithm == 'ML-DSA-44' and ['alg', algorithm] in receipt['tags']:
+        expected_tags.append(['alg', algorithm])
     if (body["event_id"] != subject["id"] or body["signed_event_digest"] != digest
-            or receipt["tags"] != receipt_tags(subject, version)):
+            or receipt["tags"] != expected_tags):
         raise CommissioningError("receipt does not bind this exact signed subject")
+    return body
+
+
+def verify_pq_policy_binding(receipt, subject, *, policy, service_pubkey, pq_backend):
+    """Check key/policy linkage AFTER the caller verifies the authorization chain.
+
+    This helper does not establish the authority of the supplied service key.
+    """
+    body = verify_receipt(receipt, subject, pq_backend=pq_backend)
+    if (body['schema_version'] != 4 or body['witness_service_pubkey'] != service_pubkey
+            or hashlib.sha256(policy.encode('utf-8')).hexdigest() != body['witness_policy_digest']
+            or not policy_allows_key(policy, receipt['pubkey'], select_algorithm(receipt['pubkey'], receipt['tags']))):
+        raise CommissioningError('PQ receipt is not bound to this approved policy and service')
     return body

@@ -103,6 +103,10 @@ for image publishing, ARM64 support, reverse-proxy guidance, and configuration.
 
 ## Query performance and upgrades
 
+Optional ML-DSA-44 record acceptance and PQ witness receipts are available through
+the Stroma backend. See [Post Quantum Records and Receipts](docs/post-quantum-operation.md)
+for setup, operator authorization, compatibility and security boundaries.
+
 The relay uses an async storage interface with SQLite as its default backend.
 See [Storage backends](docs/storage-backends.md) for query limits, failure handling,
 and the planned PostgreSQL extension path.

@@ -6,6 +6,9 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from stroma.event_algorithms import validate_signature_shape
+from .pq import backend_for
+
 try:
     from coincurve import PublicKeyXOnly
 except ImportError:  # pragma: no cover - handled at runtime for friendlier errors
@@ -70,7 +73,7 @@ def event_id(event: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_event_payload(event).encode("utf-8")).hexdigest()
 
 
-def validate_event(event: Any, *, verify_signature: bool = True) -> StoredEvent:
+def validate_event(event: Any, *, verify_signature: bool = True, pq_backend=None) -> StoredEvent:
     if not isinstance(event, dict):
         raise EventValidationError("event must be an object")
 
@@ -81,16 +84,21 @@ def validate_event(event: Any, *, verify_signature: bool = True) -> StoredEvent:
 
     if not _is_hex(event["id"], HEX_32):
         raise EventValidationError("id must be 32 bytes of lowercase hex")
-    if not _is_hex(event["pubkey"], HEX_32):
-        raise EventValidationError("pubkey must be 32 bytes of lowercase hex")
-    if not _is_hex(event["sig"], HEX_64):
-        raise EventValidationError("sig must be 64 bytes of lowercase hex")
-    if not isinstance(event["created_at"], int):
+    try:
+        algorithm = validate_signature_shape(event['pubkey'], event['sig'], event['tags'])
+    except ValueError as exc:
+        raise EventValidationError(str(exc)) from exc
+    is_pq = algorithm != 'schnorr'
+    if is_pq and (pq_backend is None or not verify_signature):
+        raise EventValidationError("ML-DSA requires enabled PQ verification")
+    if (not isinstance(event["created_at"], int) or isinstance(event["created_at"], bool)
+            or not 0 <= event["created_at"] < 2**63):
         raise EventValidationError("created_at must be an integer")
     if event["created_at"] > int(time.time()) + 900:
         raise EventValidationError("created_at is too far in the future")
-    if not isinstance(event["kind"], int):
-        raise EventValidationError("kind must be an integer")
+    if (not isinstance(event["kind"], int) or isinstance(event["kind"], bool)
+            or not 0 <= event["kind"] <= 65535):
+        raise EventValidationError("kind must be an integer from 0 through 65535")
     if not isinstance(event["content"], str):
         raise EventValidationError("content must be a string")
     if not _valid_tags(event["tags"]):
@@ -101,7 +109,12 @@ def validate_event(event: Any, *, verify_signature: bool = True) -> StoredEvent:
         raise EventValidationError("id does not match serialized event")
 
     if verify_signature:
-        verify_event_signature(event)
+        if is_pq:
+            if not backend_for(pq_backend, algorithm).verify(bytes.fromhex(event["id"]), bytes.fromhex(event["sig"]),
+                                     bytes.fromhex(event["pubkey"]), context=b""):
+                raise EventValidationError("ML-DSA signature verification failed")
+        else:
+            verify_event_signature(event)
 
     return StoredEvent.from_dict(event)
 

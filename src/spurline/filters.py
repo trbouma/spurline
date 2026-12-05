@@ -3,6 +3,13 @@ from __future__ import annotations
 from typing import Any
 
 from .events import StoredEvent
+from stroma.event_algorithms import ALGORITHMS
+
+AUTHOR_LENGTHS = tuple(profile.public_bytes * 2 for profile in ALGORITHMS.values())
+
+
+def exact_key_length(key, value):
+    return len(value) in (AUTHOR_LENGTHS if key == "authors" else (64,))
 
 
 class FilterValidationError(ValueError):
@@ -22,9 +29,9 @@ def validate_filter_bounds(filters: list[dict[str, Any]]) -> None:
             for item in values:
                 if isinstance(item, int) and not -(2**63) <= item < 2**63:
                     raise FilterValidationError("filter integers must fit signed 64-bit range")
-                if isinstance(item, str) and len(item) > 4096:
-                    raise FilterValidationError("filter strings must not exceed 4096 characters")
-            if key in {"ids", "authors"} and sum(len(p) != 64 for p in value) > 128:
+                if isinstance(item, str) and len(item) > 8192:
+                    raise FilterValidationError("filter strings must not exceed 8192 characters")
+            if key in {"ids", "authors"} and sum(not exact_key_length(key, p) for p in value) > 128:
                 raise FilterValidationError("at most 128 prefixes per field are allowed")
 
 
@@ -84,7 +91,8 @@ def filter_limit(filters: list[dict[str, Any]], default: int = 500, ceiling: int
 
 
 def _matches_prefixes(value: str, prefixes: list[str]) -> bool:
-    return any(value.startswith(prefix) for prefix in prefixes)
+    return any(value == prefix if len(prefix) in AUTHOR_LENGTHS
+               else value.startswith(prefix) for prefix in prefixes)
 
 
 def _matches_tag(event: StoredEvent, tag_name: str, values: list[str]) -> bool:

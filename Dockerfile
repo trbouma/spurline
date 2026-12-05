@@ -31,7 +31,7 @@ COPY src /app/src
 RUN poetry install --only main --no-ansi
 
 
-FROM python:3.11-slim-bookworm AS runtime
+FROM python:3.11-slim-bookworm AS runtime-base
 
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -64,3 +64,36 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # Spurline keeps live subscriptions in process memory and writes one SQLite
 # database, so the container intentionally runs exactly one worker.
 CMD ["uvicorn", "spurline.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
+
+# Optional native build, matching PQRelay. Classical builds skip this stage.
+FROM builder AS pq-builder
+RUN apt-get update && apt-get install -y --no-install-recommends cmake ninja-build libssl-dev coreutils \
+    && rm -rf /var/lib/apt/lists/*
+ARG LIBOQS_REF=5a1a854b0dc9f2141bdc771c555ee60c37950183
+RUN git init /tmp/liboqs \
+    && git -C /tmp/liboqs remote add origin https://github.com/open-quantum-safe/liboqs.git \
+    && GIT_TERMINAL_PROMPT=0 timeout --kill-after=30s 600s \
+       git -C /tmp/liboqs -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60 \
+       fetch --depth=1 --no-tags origin "${LIBOQS_REF}" \
+    && git -C /tmp/liboqs checkout --detach FETCH_HEAD \
+    && test "$(git -C /tmp/liboqs rev-parse HEAD)" = "${LIBOQS_REF}"
+RUN cmake -S /tmp/liboqs -B /tmp/liboqs/build -G Ninja \
+       -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON \
+       -DOQS_USE_OPENSSL=ON '-DOQS_MINIMAL_BUILD=SIG_ml_dsa_44;SIG_ml_dsa_65;SIG_ml_dsa_87;KEM_ml_kem_768' \
+       -DCMAKE_INSTALL_PREFIX=/opt/liboqs \
+    && cmake --build /tmp/liboqs/build --parallel 4 \
+    && cmake --install /tmp/liboqs/build \
+    && poetry install --only main --extras pq --no-ansi
+
+FROM runtime-base AS runtime-pq
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=pq-builder /opt/liboqs /opt/liboqs
+COPY --from=pq-builder --chown=spurline:spurline /app/.venv /app/.venv
+ENV SPURLINE_PQ_LIBOQS_PATH=/opt/liboqs/lib/liboqs.so
+USER spurline
+RUN python -c "from stroma.pq import PQBackend; PQBackend('/opt/liboqs/lib/liboqs.so')"
+
+# Keep an unqualified docker build classical and lightweight.
+FROM runtime-base AS runtime
