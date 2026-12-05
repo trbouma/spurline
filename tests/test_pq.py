@@ -73,6 +73,37 @@ def pq_event(key, backend, **changes):
     return sign_event(fields, key, backend)
 
 
+def test_remote_runner_against_local_app(tmp_path, backend, monkeypatch):
+    from contextlib import contextmanager, nullcontext
+    import test_remote_pq as remote
+
+    path = tmp_path / 'remote-witness.json'
+    generate_witness_key(path, backend)
+    witness_key = load_witness_key(path, backend)
+    settings = replace(settings_for(tmp_path), witness_enabled=True, witness_clock_mode='system',
+                       pq_enabled=True, pq_liboqs_path=Path('/test'), pq_witness_key_file=path)
+    complete_service(settings)
+    policy = tmp_path / 'remote-policy.txt'
+    policy.write_text(POLICY_PROFILE + '\n' + POLICY_KEY + witness_key.public_key
+                      + '\nSpurline-Clock-Profile: system-v1\n')
+    authority = WitnessAuthorization(settings)
+    authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[1415])))
+    monkeypatch.setattr('spurline.main.load_backend', lambda path: backend)
+    monkeypatch.setattr(remote, 'load_backend', lambda path: backend)
+    monkeypatch.setenv('SPURLINE_TEST_REMOTE_URL', 'http://testserver')
+    monkeypatch.setenv('SPURLINE_TEST_LIBOQS_PATH', '/test')
+    monkeypatch.setenv('SPURLINE_TEST_REMOTE_ALGORITHM', 'ML-DSA-44')
+    with TestClient(create_app(settings)) as client:
+        @contextmanager
+        def connect(*args, **kwargs):
+            with client.websocket_connect('/') as ws:
+                yield SimpleNamespace(send=ws.send_text, recv=lambda timeout: ws.receive_text())
+
+        monkeypatch.setattr(remote, 'connect', connect)
+        monkeypatch.setattr(remote.httpx, 'Client', lambda **kwargs: nullcontext(client))
+        remote.test_remote_pq_round_trip()
+
+
 def test_validation_and_pqrelay_wire(key, backend):
     data = pq_event(key, backend)
     assert Event.load(data).calculate_id() == data['id']

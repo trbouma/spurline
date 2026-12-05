@@ -164,6 +164,41 @@ never in the image or an environment-variable secret.
 
 ## Limits and verification
 
+### Remote end-to-end test
+
+The opt-in test checks the deployed HTTP configuration and signed witness policy
+authorization before publishing. It then publishes a disposable kind-1415 PQ
+record over WebSocket, reads it back, and verifies a kind-1418 PQ receipt against
+the exact record and advertised policy. The test record remains public on the
+relay; do not put private information in it. No mint or wallet is involved.
+
+From a local Spurline checkout with a trusted native liboqs library installed:
+
+```bash
+poetry install --extras pq
+SPURLINE_TEST_REMOTE_URL=https://spurline.safebox.dev \
+SPURLINE_TEST_LIBOQS_PATH=/absolute/path/to/liboqs.dylib \
+poetry run pytest tests/test_remote_pq.py::test_remote_pq_round_trip -v -s --tb=short
+```
+
+Linux uses the corresponding `.so` path. Set
+`SPURLINE_TEST_REMOTE_ALGORITHM=ML-DSA-65` or `ML-DSA-87` to test those profiles;
+the default is ML-DSA-44. `SPURLINE_TEST_REMOTE_TIMEOUT` defaults to 60 seconds
+for the WebSocket round trip. HTTP requests have a maximum 15-second timeout.
+Without the remote URL the live test skips, so ordinary test runs never publish.
+
+The deployment needs the `runtime-pq` image, PQ acceptance enabled, automatic
+witnessing enabled, a configured PQ witness key, and current operator authorization
+for kind 1415 under a policy binding that key. Missing configuration fails before
+publication. Clock or issuance failures are reported through witness-status
+diagnostics if the receipt does not arrive. The production image intentionally
+does not include pytest or this test file; run this from a development checkout.
+
+This is a deployment smoke test, not independent certification of the operator,
+the completeness of disclosed revocation history, or the accuracy of its clock.
+It validates signatures and binding to the policy advertised by the target HTTPS
+service. It does not establish an external trust anchor.
+
 Application messages default to 1 MiB, subscriptions to 64 per connection, and
 concurrent event verification to four tasks. Excess verification is rejected
 with a retryable `rate-limited:` response instead of an unbounded work queue.
