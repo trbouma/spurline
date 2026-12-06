@@ -14,7 +14,7 @@ from .commissioning import (
     normalize_public_key, verify_commissioning_request,
     verify_operator_attestation, verify_service_descriptor,
 )
-from .witness import MAX_POLICY_BYTES, _verify_request, _verify_authorization, authorization_template
+from .witness import MAX_POLICY_BYTES, WitnessAuthorization, _verify_request, _verify_authorization, authorization_template
 
 
 def read_json(path):
@@ -28,7 +28,7 @@ def read_json(path):
     return value
 
 
-def prepare(action, data, service_npub, *, evidence=None, policy=None):
+def prepare(action, data, service_npub, *, evidence=None, policy=None, history=None):
     """Validate supplied public evidence and construct our own signing template."""
     now = int(time.time())
     service_hex, _ = normalize_public_key(service_npub, label='expected service')
@@ -72,10 +72,18 @@ def prepare(action, data, service_npub, *, evidence=None, policy=None):
                              operator_attestation_event_id=verified_chain.attestation.id)
         verified, content = _verify_request(request, commissioning, SimpleNamespace(
             service_npub=service_npub, service_management=management), policy, now=now, current=True)
-        # Renewal signing needs the complete authorization history and a distinct
-        # review flow. Do not imply that checking a predecessor ID verifies it.
         if content['schema_version'] != 1:
-            raise CommissioningError('this signer supports initial witness grants only, not renewals')
+            if not isinstance(history, dict) or not history.get('history'):
+                raise CommissioningError('renewal requires complete witness history via --history-file')
+            validator = WitnessAuthorization(SimpleNamespace(
+                service_npub=service_npub, service_management=management))
+            entries = validator.validate_history_entries(history['history'], commissioning)
+            head = validator._event(entries[-1])
+            if (content['previous'] != head['id'] or content['sequence'] != len(entries) + 1
+                    or history.get('head_event_id') != head['id']):
+                raise CommissioningError('renewal does not extend the supplied witness history head')
+            if verified.created_at < head['created_at'] or now < head['created_at']:
+                raise CommissioningError('renewal precedes witness history head')
         operator = content['requested_operator']
         template = authorization_template(request)
     if now < verified.created_at:
@@ -85,6 +93,10 @@ def prepare(action, data, service_npub, *, evidence=None, policy=None):
                   request_expires_at=content['expires_at'], terms=json.loads(template['content']))
     if policy is not None:
         review['policy_utf8'] = policy
+    if action == 'sign-witness' and content['schema_version'] != 1:
+        review['renewal_history'] = dict(verified_entries=len(entries), head_event_id=head['id'],
+            head_action=json.loads(head['content'])['action'],
+            warning='Verify this is the latest head independently; omitted later events cannot be detected offline.')
     return request, operator, template, review, context
 
 
@@ -93,6 +105,8 @@ def sign(args):
         raise CommissioningError('operator signing requires an interactive terminal; use --file for the request')
     data = read_json(args.file)
     evidence = read_json(args.commissioning_file) if args.operator_action == 'sign-witness' else None
+    history_path = getattr(args, 'history_file', None)
+    history = read_json(history_path) if history_path else None
     policy = None
     if args.operator_action == 'sign-witness':
         with args.policy.open('rb') as stream:
@@ -101,7 +115,7 @@ def sign(args):
             raise CommissioningError('policy must be nonempty and at most 256 KiB')
         policy = raw.decode('utf-8')
     request, operator, template, review, context = prepare(
-        args.operator_action, data, args.service_npub, evidence=evidence, policy=policy)
+        args.operator_action, data, args.service_npub, evidence=evidence, policy=policy, history=history)
     # JSON escapes terminal controls in untrusted service content and policy.
     print(json.dumps(review, indent=2, ensure_ascii=True), file=sys.stderr)
     print('Confirm the service identity independently and review all terms above.', file=sys.stderr)
@@ -125,7 +139,7 @@ def sign(args):
     # Recheck expiry after the user interaction; do not trust unsigned templates
     # supplied by the relay. Only the signing timestamp is refreshed.
     request, _, template, _, context = prepare(
-        args.operator_action, data, args.service_npub, evidence=evidence, policy=policy)
+        args.operator_action, data, args.service_npub, evidence=evidence, policy=policy, history=history)
     event = Event(kind=template['kind'], created_at=template['created_at'],
                   tags=template['tags'], content=template['content'])
     event.sign(keys)

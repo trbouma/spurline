@@ -130,8 +130,67 @@ def test_witness_signer_and_policy_binding(tmp_path, monkeypatch):
     policy.write_bytes(b'Public policy\r\n')
     renewal = witness.request(policy, valid_for=3600, kinds=[1415], renew=True)
     path.write_text(json.dumps(renewal))
-    with pytest.raises(CommissioningError, match='initial witness grants only'):
+    with pytest.raises(CommissioningError, match='complete witness history'):
         signing.sign(args)
+    history = tmp_path / 'history.json'
+    history.write_text(json.dumps(witness.show()))
+    args.history_file = history
+    monkeypatch.setattr('sys.stdin', Terminal('yes\n'))
+    renewed = signing.sign(args)
+    assert witness.authorize(renewed)['sequence'] == 2
+
+
+@pytest.mark.parametrize('failure', [None, 'tampered', 'gap', 'head', 'policy', 'wrong-service', 'expired-request'])
+@pytest.mark.parametrize('revoked', [False, True])
+def test_renewal_after_expiry(tmp_path, monkeypatch, failure, revoked):
+    from test_witness import signed_authorization
+    settings = settings_for(tmp_path)
+    complete_service(settings)
+    policy = tmp_path / 'policy.txt'
+    policy.write_text('Original policy')
+    witness = WitnessAuthorization(settings)
+    witness.authorize(signed_authorization(witness.request(policy, valid_for=3600, kinds=[1415])))
+    future = int(time.time()) + 3601
+    monkeypatch.setattr('time.time', lambda: future)
+    assert witness.show()['state'] == 'expired'
+    if revoked:
+        from test_witness_lifecycle import revoke
+        revoke(witness)
+        assert witness.show()['state'] == 'revoked'
+    policy.write_text('PQ policy for renewal')
+    renewal = witness.request(policy, valid_for=3600, kinds=[1415], renew=True)
+    history = witness.show()
+    if failure == 'tampered':
+        history['history'][0]['authorization']['sig'] = '00' * 64
+    elif failure == 'gap':
+        history['history'].append(history['history'][0])
+    elif failure == 'head':
+        history['head_event_id'] = '00' * 32
+    elif failure == 'policy':
+        history['history'][0]['policy'] = 'tampered'
+    elif failure == 'expired-request':
+        future += 86401
+    args = SimpleNamespace(operator_action='sign-witness', service_npub=SERVICE_NPUB,
+        file=tmp_path / 'renewal.json', commissioning_file=tmp_path / 'commissioning.json',
+        history_file=tmp_path / 'history.json', policy=policy)
+    args.file.write_text(json.dumps(renewal))
+    args.history_file.write_text(json.dumps(history))
+    args.commissioning_file.write_text(json.dumps(ServiceCommissioning(settings).show()))
+    if failure == 'wrong-service':
+        args.service_npub = OPERATOR_KEYS.public_key_bech32()
+    monkeypatch.setattr('sys.stdin', Terminal('yes\n'))
+    def prompt(_):
+        assert failure is None, 'Invalid evidence must fail before requesting the private key'
+        return '33' * 32
+    monkeypatch.setattr(signing.getpass, 'getpass', prompt)
+    if failure:
+        with pytest.raises(CommissioningError):
+            signing.sign(args)
+    else:
+        signed = signing.sign(args)
+        result = witness.authorize(signed)
+        assert result['state'] == 'authorized'
+        assert result['sequence'] == (3 if revoked else 2)
 
 
 def test_future_request_is_not_backdated(setup, monkeypatch):

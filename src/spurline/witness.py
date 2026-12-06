@@ -151,7 +151,10 @@ def _verify_authorization(data, request, content, *, now):
 class WitnessAuthorization:
     def __init__(self, settings):
         self.settings = settings
-        self.service = ServiceCommissioning(settings)
+
+    @property
+    def service(self):
+        return ServiceCommissioning(self.settings)
 
     def _load(self, db):
         exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='witness_authorization'").fetchone()
@@ -255,6 +258,18 @@ class WitnessAuthorization:
 
     def _validate_history(self, db, commissioning):
         history = self._history(db)
+        self.validate_history_entries(history, commissioning)
+        current = self._load(db)
+        if "authorization" in current and history:
+            latest_grant = next(entry for entry in reversed(history) if "authorization" in entry)
+            if current != latest_grant:
+                raise CommissioningError("current witness policy or evidence differs from retained history")
+        return history
+
+    def validate_history_entries(self, history, commissioning):
+        """Verify exported lifecycle evidence without accessing local storage."""
+        if not isinstance(history, list) or any(not isinstance(entry, dict) for entry in history):
+            raise CommissioningError("invalid witness history")
         previous = None
         for index, entry in enumerate(history, 1):
             event_data = self._event(entry)
@@ -280,11 +295,6 @@ class WitnessAuthorization:
                         or event.content != template["content"] or event.tags.as_list() != template["tags"]):
                     raise CommissioningError("revocation does not match commissioned operator or chain")
             previous = event_data
-        current = self._load(db)
-        if "authorization" in current and history:
-            latest_grant = next(entry for entry in reversed(history) if "authorization" in entry)
-            if current != latest_grant:
-                raise CommissioningError("current witness policy or evidence differs from retained history")
         return history
 
     def _controls(self, db):

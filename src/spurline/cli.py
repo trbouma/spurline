@@ -48,6 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--file", type=Path, required=True, help="Signed request JSON or request-command output.")
         command.add_argument("--service-npub", required=True, help="Independently confirmed service npub or hex pubkey.")
         if name == "sign-witness":
+            command.add_argument("--history-file", type=Path, help="Required for renewals: complete service witness show output.")
             command.add_argument("--commissioning-file", type=Path, required=True, help="Complete service show evidence JSON.")
             command.add_argument("--policy", type=Path, required=True, help="Exact UTF-8 approved policy bytes.")
     service = commands.add_parser("service", help="Locally administer service commissioning.")

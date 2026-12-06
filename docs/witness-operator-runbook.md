@@ -125,6 +125,8 @@ returns a signed event, never its private key.
 
 The [Operator Signing CLI](operator-signing.md#sign-an-initial-witness-authorization)
 supports initial witness grants with commissioning-chain and exact-policy verification.
+For renewals, use its [renewal workflow](operator-signing.md#sign-a-renewal),
+including a complete exported witness history via `--history-file`.
 
 ## Import and publish authorization
 

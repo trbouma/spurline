@@ -1,7 +1,7 @@
 # Operator Signing CLI
 
 Use `spurline operator` on a trusted operator workstation to sign commissioning
-attestations and initial witness authorizations. It works offline, does not load
+attestations, initial witness authorizations, and witness renewals. It works offline, does not load
 relay configuration, and does not open the relay database or publish events.
 Keep the operator private key outside the relay container.
 
@@ -74,8 +74,8 @@ rather than signing the relay's supplied unsigned template. The full policy is
 displayed as JSON-escaped text to prevent terminal control-character injection.
 The operator must still judge whether the policy is adequate and achievable.
 
-This command signs **initial grants only**. Renewal and revocation signing need
-a separate lifecycle-aware review flow and are not supported by this signer.
+Renewal signing additionally requires `--history-file`, as described below.
+Revocation signing is not supported by this signer.
 Cryptographic verification of a supplied bundle does not prove the absence of
 newer evidence or grant permission beyond the reviewed request.
 
@@ -85,6 +85,60 @@ Import the signed result on the relay host:
 docker compose exec -T spurline spurline service witness authorize < witness-authorization.json
 docker compose exec -T spurline spurline service witness verify
 ```
+
+## Sign a renewal
+
+Update the operator workstation to the version supporting `--history-file` before
+creating the time-limited request. Preserve the existing keys and history. For PQ
+witnessing, prepare the exact policy binding the PQ public key first.
+
+On the relay host, export public evidence and request 30 days of authorization:
+
+```bash
+docker compose exec -T spurline spurline service show > commissioning.json
+docker compose exec -T spurline spurline service witness renew \
+  --policy /data/witness-policy-pq.txt --valid-for 2592000 \
+  --kind 1415 --kind 1416 > witness-renewal-request.json
+docker compose exec -T spurline spurline service witness show > witness-history.json
+docker compose exec -T spurline cat /data/witness-policy-pq.txt > witness-policy-pq.txt
+```
+
+Transfer these four public files to the trusted operator workstation. Do not
+transfer the relay's private PQ key file. Confirm the service public key and the
+latest history head independently. In the directory containing the exports:
+
+```bash
+poetry run spurline operator sign-witness \
+  --file witness-renewal-request.json \
+  --commissioning-file commissioning.json \
+  --history-file witness-history.json \
+  --policy witness-policy-pq.txt \
+  --service-npub YOUR_CONFIRMED_SERVICE_NPUB \
+  > witness-renewal-signed.json
+```
+
+The hidden operator-key prompt and review appear on the terminal; only the signed
+event goes to the output file. Review the policy, validity interval, sequence,
+predecessor and head action. Type `yes` only if these are the intended terms.
+The signer validates all supplied grants and revocations using the same lifecycle
+checks as the relay. Expired or revoked grants may be followed by an explicitly
+approved renewal; this does not silently revive old permission. Request expiry
+and history validation are checked again after approval.
+
+Offline verification cannot detect omitted later lifecycle events. A history
+file is not proof that no newer revocation exists. If the relay head changes
+before import, obtain and review a fresh request and history rather than bypassing
+the predecessor check.
+
+Return the signed public JSON to the relay host and import it:
+
+```bash
+docker compose exec -T spurline spurline service witness authorize < witness-renewal-signed.json
+docker compose exec -T spurline spurline service witness verify
+```
+
+Check `state: authorized` and `witnessing_permitted: true`. Renewal does not clear
+local suspension. Re-run the remote PQ test once configuration and policy match.
 
 Continue with [evidence publication](witness-operator-runbook.md#import-and-publish-authorization)
 and [automatic witness setup](automatic-witness-operation.md). Signing or
