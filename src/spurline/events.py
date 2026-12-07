@@ -7,13 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from stroma.event_algorithms import validate_signature_shape
-from .pq import backend_for
-
-try:
-    from coincurve import PublicKeyXOnly
-except ImportError:  # pragma: no cover - handled at runtime for friendlier errors
-    PublicKeyXOnly = None  # type: ignore[assignment]
-
+from stroma import EventError, validate_signed_event
 
 HEX_32 = 64
 HEX_64 = 128
@@ -109,26 +103,19 @@ def validate_event(event: Any, *, verify_signature: bool = True, pq_backend=None
         raise EventValidationError("id does not match serialized event")
 
     if verify_signature:
-        if is_pq:
-            if not backend_for(pq_backend, algorithm).verify(bytes.fromhex(event["id"]), bytes.fromhex(event["sig"]),
-                                     bytes.fromhex(event["pubkey"]), context=b""):
-                raise EventValidationError("ML-DSA signature verification failed")
-        else:
-            verify_event_signature(event)
+        try:
+            validate_signed_event(event, pq_backend=pq_backend)
+        except EventError as exc:
+            raise EventValidationError(str(exc)) from exc
 
     return StoredEvent.from_dict(event)
 
 
 def verify_event_signature(event: dict[str, Any]) -> None:
-    if PublicKeyXOnly is None:
-        raise EventValidationError("coincurve is required for signature verification")
-
-    message = bytes.fromhex(event["id"])
-    signature = bytes.fromhex(event["sig"])
-    pubkey = bytes.fromhex(event["pubkey"])
-
-    if not PublicKeyXOnly(pubkey).verify(signature, message):
-        raise EventValidationError("signature verification failed")
+    try:
+        validate_signed_event(event)
+    except EventError as exc:
+        raise EventValidationError(str(exc)) from exc
 
 
 def _is_hex(value: Any, length: int) -> bool:

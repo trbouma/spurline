@@ -7,6 +7,7 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from stroma.event_algorithms import ALGORITHMS, select_algorithm
+from stroma import sign_pq_event
 
 PQ_PROFILE = "nostr-ml-dsa-44-event-id-v1"
 CLASSICAL_PROFILE = "nostr-schnorr-secp256k1-v1"
@@ -95,15 +96,8 @@ def policy_allows_key(policy, public_key, algorithm='ML-DSA-44'):
 
 
 def sign_event(event, key, backend):
-    from .events import event_id, validate_event
-    data = dict(event, pubkey=key.public_key)
-    data['tags'] = [list(tag) for tag in data['tags']]
-    if key.algorithm != 'ML-DSA-44' and not any(tag and tag[0] == 'alg' for tag in data['tags']):
-        data['tags'].append(['alg', key.algorithm])
-    if select_algorithm(key.public_key, data['tags']) != key.algorithm:
-        raise ValueError('alg tag does not match signing key profile')
-    selected = backend_for(backend, key.algorithm)
-    data["id"] = event_id(data)
-    data["sig"] = selected.sign(bytes.fromhex(data["id"]), key.secret_key, context=b"").hex()
+    from .events import validate_event
+    data = sign_pq_event(event, public_key=key.public_key, secret_key=key.secret_key,
+                         backend=backend_for(backend, key.algorithm))
     validate_event(data, pq_backend=backend)
     return data

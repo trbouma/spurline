@@ -13,6 +13,12 @@ observation receipts. Both use the Stroma backend and wire convention already
 used by PQRelay. Classical operation remains the default; no PQ library is loaded
 unless explicitly enabled. PQ mode requires signature verification.
 
+Generic signing and signature verification use Stroma's public `sign_pq_event`
+and `validate_signed_event` APIs. Spurline retains relay admission limits,
+witness key-file handling, receipt schemas, policies and authorization. Stored
+events are not rewritten; both legacy untagged events and signed `alg` tags
+keep their existing wire representation.
+
 The signing profile follows the revised [NIP-PQ draft](https://github.com/trbouma/nips/blob/pqc/PQ.md).
 Without an `alg` tag, exact public-key length selects Schnorr or ML-DSA-44 as
 before. A present tag is authoritative and must be exactly one two-element tag,
@@ -38,6 +44,10 @@ Spurline tracks Stroma's `main` branch. The lockfile records the resolved commit
 for reproducible installs, alongside liboqs-python 0.16.0.2. Run
 `poetry update stroma-nostr` to adopt a newer Stroma commit, then test and commit
 the updated lockfile before deployment.
+The public event API requires Stroma commit
+`94d7f4bfd8eda5ca6e9a3b4c2f95b9989d18fd3f` or later. Publish that commit
+before deploying this consumer revision; a local-only commit is not fetchable
+from GitHub on the target machine.
 No native dependency is downloaded or compiled at application startup.
 
 ```bash
