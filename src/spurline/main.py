@@ -16,7 +16,7 @@ from . import __version__
 from .config import Settings
 from .events import EventValidationError, StoredEvent, validate_event
 from .filters import FilterValidationError, matches_any_filter, normalize_filters
-from .homepage import render_homepage
+from .homepage import render_homepage, operator_profile
 from .identity import bind_service_identity
 from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
@@ -233,6 +233,9 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
         info = await asyncio.to_thread(relay_info, configured)
         if "text/html" in request.headers.get("accept", "").lower():
             identity = info["service_identity"]
+            profile = None
+            if identity['state'] == 'commissioned' and identity['operator']:
+                profile = await operator_profile(store, identity['operator'])
             return HTMLResponse(
                 render_homepage(
                     version=__version__,
@@ -245,6 +248,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                     ),
                     service_management=identity["management"],
                     service_state=identity["state"],
+                    operator_npub=identity['operator'],
+                    profile=profile,
                 )
             )
         return info

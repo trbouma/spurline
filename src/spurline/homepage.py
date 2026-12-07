@@ -3,6 +3,67 @@
 from __future__ import annotations
 
 from html import escape
+import json
+from urllib.parse import urlsplit
+
+from stroma import Keys
+
+from .events import validate_event
+from .storage import StorageError
+
+
+async def operator_profile(store, npub):
+    """Use only the newest locally retained, signed operator metadata event."""
+    try:
+        public = Keys(pub_k=npub).public_key_hex()
+        events = await store.query([{'kinds': [0], 'authors': [public], 'limit': 1}])
+        if not events:
+            return None
+        event = events[0].to_dict()
+        validate_event(event, verify_signature=True)
+        if event['pubkey'] != public or event['kind'] != 0:
+            return None
+        data = json.loads(event['content'])
+        if not isinstance(data, dict):
+            return None
+        return {key: data[key][:limit] for key, limit in
+                [('display_name', 120), ('name', 120), ('about', 1000), ('picture', 2048), ('website', 2048)]
+                if isinstance(data.get(key), str) and data[key].strip()}
+    except (ValueError, TypeError, StorageError):
+        return None
+
+
+def safe_profile_url(value):
+    try:
+        url = urlsplit(value)
+        if (url.scheme == 'https' and url.hostname and not url.username and not url.password
+                and not any(ord(c) < 33 for c in value) and '\\' not in value):
+            return escape(value, quote=True)
+    except ValueError:
+        pass
+    return None
+
+
+def render_operator(npub, profile):
+    profile = profile or {}
+    name = escape(profile.get('display_name') or profile.get('name') or 'Relay operator')
+    about = escape(profile.get('about', ''))
+    picture = safe_profile_url(profile.get('picture', ''))
+    website = safe_profile_url(profile.get('website', ''))
+    avatar = (f'<img class="operator-avatar" src="{picture}" alt="Operator profile image" '
+              'loading="lazy" referrerpolicy="no-referrer">') if picture else ''
+    link = f'<a href="{website}" rel="noopener noreferrer">Website</a>' if website else ''
+    note = 'Self-published Nostr profile, stored on this relay.' if profile else 'No public profile is stored on this relay.'
+    return f'''<section class="operator" aria-labelledby="operator-heading">
+      <p class="online">Commissioned relay</p>
+      <h2 id="operator-heading">Authorized by an operator</h2>
+      <div class="operator-person">{avatar}<div><h3>{name}</h3>
+      <a href="nostr:{escape(npub)}"><code>{escape(npub)}</code></a>
+      <p class="operator-about">{about}</p>{link}</div></div>
+      <p class="operator-note">{note} Commissioning verifies the signed service/operator relationship,
+      not the operator's real-world identity or witness authorization.</p>
+      <a href="v1/service-identity">View commissioning evidence</a>
+    </section>'''
 
 
 def render_homepage(
@@ -15,6 +76,8 @@ def render_homepage(
     service_fips_ipv6_address: str | None,
     service_management: str,
     service_state: str,
+    operator_npub: str | None = None,
+    profile: dict | None = None,
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -31,6 +94,7 @@ def render_homepage(
         "service_state": escape(service_state),
     }
 
+    operator = render_operator(operator_npub, profile) if service_state == 'commissioned' and operator_npub else ''
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -272,6 +336,14 @@ def render_homepage(
     }}
 
     .links a {{ font-weight: 680; text-decoration-thickness: 1px; }}
+    .operator {{ padding: 1.5rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }}
+    .operator h2 {{ font-size: 1.2rem; margin: 0 0 1rem; }}
+    .operator h3 {{ font-size: 1rem; margin: 0 0 0.5rem; }}
+    .operator-person {{ display: flex; align-items: flex-start; gap: 1rem; }}
+    .operator-person > div {{ min-width: 0; }}
+    .operator-avatar {{ width: 4rem; height: 4rem; object-fit: cover; border-radius: 8px; flex: none; }}
+    .operator-about {{ white-space: pre-wrap; line-height: 1.5; }}
+    .operator-note {{ color: var(--muted); font-size: 0.85rem; line-height: 1.5; }}
     .links .version {{ margin-left: auto; color: var(--muted); }}
 
     @media (max-width: 47rem) {{
@@ -337,6 +409,8 @@ def render_homepage(
         </div>
       </div>
     </section>
+
+    {operator}
 
     <div class="grid">
       <section class="panel">

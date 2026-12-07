@@ -1,5 +1,26 @@
 # Service commissioning
 
+## Public home page
+
+When retained commissioning evidence verifies, the browser home page shows
+**Commissioned relay**, the authorizing operator's npub, and a link to
+`/v1/service-identity`. This describes the signed service/operator relationship,
+not real-world identity certification or separate permission to issue witness receipts.
+
+The page also displays the newest locally stored kind-0 Nostr profile for that
+operator, if its signature verifies and its content is a JSON object. Supported
+fields are `display_name` (falling back to `name`), `about`, `picture`, and
+`website`. Text is escaped and links/images require HTTPS. The profile is labelled
+self-published; no NIP-05 verification is claimed.
+
+Publish or copy the operator's signed kind-0 metadata event to this relay to
+make it available. The page does not query external relays for profiles.
+Images are fetched by the visitor's browser without a referrer; their host can
+still see that request. Missing or invalid metadata does not hide commissioning.
+JSON relay information responses are unchanged.
+
+## Commissioning workflow
+
 For a task-oriented walkthrough, see the [witness operator runbook](witness-operator-runbook.md).
 Applications can use the proposed [Witness Record discovery flow](openetr-witness-records.md)
 once receipt generation is implemented.
