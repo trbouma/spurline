@@ -99,13 +99,15 @@ def test_no_insecure_getpass_fallback(setup, monkeypatch):
         signing.sign(args)
 
 
-def test_witness_signer_and_policy_binding(tmp_path, monkeypatch):
+@pytest.mark.parametrize('until_revoked', [False, True])
+def test_witness_signer_and_policy_binding(tmp_path, monkeypatch, until_revoked):
     settings = settings_for(tmp_path)
     complete_service(settings)
     policy = tmp_path / 'policy.txt'
     policy.write_bytes(b'Public policy\r\n')
     witness = WitnessAuthorization(settings)
-    result = witness.request(policy, valid_for=3600, kinds=[1415, 1416])
+    result = witness.request(policy, valid_for=None if until_revoked else 3600,
+                             until_revoked=until_revoked, kinds=[1415, 1416])
     # A malicious unsigned template is ignored, never signed.
     result['unsigned_authorization']['content'] = 'malicious'
     path = tmp_path / 'witness.json'
@@ -142,7 +144,8 @@ def test_witness_signer_and_policy_binding(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('failure', [None, 'tampered', 'gap', 'head', 'policy', 'wrong-service', 'expired-request'])
 @pytest.mark.parametrize('revoked', [False, True])
-def test_renewal_after_expiry(tmp_path, monkeypatch, failure, revoked):
+@pytest.mark.parametrize('until_revoked', [False, True])
+def test_renewal_after_expiry(tmp_path, monkeypatch, failure, revoked, until_revoked):
     from test_witness import signed_authorization
     settings = settings_for(tmp_path)
     complete_service(settings)
@@ -158,7 +161,8 @@ def test_renewal_after_expiry(tmp_path, monkeypatch, failure, revoked):
         revoke(witness)
         assert witness.show()['state'] == 'revoked'
     policy.write_text('PQ policy for renewal')
-    renewal = witness.request(policy, valid_for=3600, kinds=[1415], renew=True)
+    renewal = witness.request(policy, valid_for=None if until_revoked else 3600,
+                              until_revoked=until_revoked, kinds=[1415], renew=True)
     history = witness.show()
     if failure == 'tampered':
         history['history'][0]['authorization']['sig'] = '00' * 64
@@ -191,6 +195,10 @@ def test_renewal_after_expiry(tmp_path, monkeypatch, failure, revoked):
         result = witness.authorize(signed)
         assert result['state'] == 'authorized'
         assert result['sequence'] == (3 if revoked else 2)
+        if until_revoked:
+            assert result['not_after'] is None
+            future += 400 * 86400
+            assert witness.show()['state'] == 'authorized'
 
 
 def test_future_request_is_not_backdated(setup, monkeypatch):

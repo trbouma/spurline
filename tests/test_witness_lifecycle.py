@@ -39,6 +39,69 @@ def revoke(witness):
     return event, witness.revoke(event)
 
 
+def test_until_revoked_initial_grant_and_controls(tmp_path, monkeypatch):
+    from spurline.automatic_witness import AutomaticWitness
+    settings = settings_for(tmp_path)
+    complete_service(settings)
+    policy = tmp_path / 'policy'
+    policy.write_text('Public policy')
+    witness = WitnessAuthorization(settings)
+    request = witness.request(policy, until_revoked=True, kinds=[1415])
+    body = json.loads(request['evidence']['request']['content'])
+    assert body['schema_version'] == 3
+    assert body['validity'] == 'until-revoked'
+    assert body['expires_at'] - body['issued_at'] == 86400
+    view = witness.authorize(signed_authorization(request))
+    assert view['not_after'] is None
+    later = int(time.time()) + 400 * 86400
+    monkeypatch.setattr('time.time', lambda: later)
+    view = witness.show()
+    assert view['witnessing_permitted']
+    assert AutomaticWitness._within(view, later * 1000, None)
+    assert AutomaticWitness._within(view, later * 1000, 100)
+    assert not AutomaticWitness._within(view, (body['not_before'] - 1) * 1000, None)
+    witness.control('suspend', 'maintenance')
+    assert not witness.show()['witnessing_permitted']
+    witness.control('resume', 'maintenance completed')
+    assert witness.show()['witnessing_permitted']
+    _, revoked = revoke(witness)
+    assert not revoked['witnessing_permitted']
+    # Indefinite permission can also be replaced by a bounded renewal.
+    renewal = witness.request(policy, valid_for=3600, kinds=[1415], renew=True)
+    assert witness.authorize(signed_authorization(renewal))['not_after'] == later + 3600
+
+
+@pytest.mark.parametrize('changes', [
+    {'schema_version': 2}, {'validity': 'forever'}, {'not_after': 9999999999},
+    {'action': 'renew'}, {'sequence': 2}, {'expires_at': 9999999999},
+])
+def test_until_revoked_rejects_ambiguous_requests(tmp_path, changes):
+    from spurline.service import ServiceCommissioning
+    from spurline.witness import _verify_request
+    from test_commissioning import SERVICE_KEYS
+    settings = settings_for(tmp_path)
+    complete_service(settings)
+    policy = tmp_path / 'policy'
+    policy.write_text('Public policy')
+    witness = WitnessAuthorization(settings)
+    result = witness.request(policy, until_revoked=True, kinds=[1415])
+    request = result['evidence']['request']
+    altered = sign_template(request, keys=SERVICE_KEYS, changes=changes)
+    commissioning = ServiceCommissioning(settings).show()
+    with pytest.raises(CommissioningError):
+        _verify_request(altered, commissioning, settings, 'Public policy', now=int(time.time()), current=True)
+
+
+def test_duration_cli_is_explicit_and_exclusive():
+    from spurline.cli import build_parser
+    parser = build_parser()
+    command = ['service', 'witness', 'renew', '--policy', 'policy.txt']
+    assert parser.parse_args(command + ['--until-revoked']).until_revoked
+    for flags in ([], ['--until-revoked', '--valid-for', '3600']):
+        with pytest.raises(SystemExit):
+            parser.parse_args(command + flags)
+
+
 def test_renew_preserves_old_authority_until_accepted(lifecycle):
     witness, policy, first = lifecycle
     request = witness.request(policy, valid_for=7200, kinds=[1415], renew=True)

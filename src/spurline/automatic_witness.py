@@ -94,12 +94,16 @@ class AutomaticWitness:
     @staticmethod
     def _within(view, now, uncertainty):
         grant = json.loads(view['evidence']['authorization']['content'])
+        end = view['not_after']
+        indefinite = grant.get('schema_version') == 3 and grant.get('validity') == 'until-revoked' and grant.get('not_after') is None
+        if end is None and not indefinite:
+            return False
         if uncertainty is None:
             # Unspecified-accuracy modes check the LOCAL clock only. This is not an
             # uncertainty interval and must never be presented as UTC assurance.
-            return max(grant['issued_at'], view['not_before']) * 1000 <= now < view['not_after'] * 1000
+            return max(grant['issued_at'], view['not_before']) * 1000 <= now and (end is None or now < end * 1000)
         return (now - uncertainty >= max(grant['issued_at'], view['not_before']) * 1000
-                and now + uncertainty < view['not_after'] * 1000)
+                and (end is None or now + uncertainty < end * 1000))
 
     def _policy_allows_mode(self, view):
         if self.pq_key and not policy_allows_key(view['evidence'].get('policy', ''), self.pq_key.public_key, self.pq_key.algorithm):

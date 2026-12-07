@@ -41,6 +41,50 @@ stale requests and conflicting predecessors are rejected. Renewal is also
 permitted after expiry or revocation, but requires a fresh explicit operator
 signature. It does not revive the old authorization event.
 
+## Authorization until revoked
+
+Thirty days is an example operator choice, not a protocol requirement. Timed
+grants still accept `--valid-for` durations up to one year. To explicitly request
+permission with no automatic expiry, use `--until-revoked` instead. The flags are
+mutually exclusive and one is required for both `request` and `renew`.
+
+For an existing commissioned witness:
+
+```bash
+docker compose exec -T spurline spurline service witness renew \
+  --policy /data/witness-policy-pq.txt --until-revoked --kind 1415 --kind 1416 \
+  > witness-renewal-request.json
+```
+
+Follow the [operator renewal workflow](operator-signing.md#sign-a-renewal) to
+export history, sign on the trusted workstation, and import the signed grant.
+The operator sees an explicit no-automatic-expiry warning before approval.
+The request must still be signed and imported before its 24-hour deadline.
+That deadline limits the request, not the resulting permission.
+
+Upgrade both relay and operator CLI before using this option. Older validators
+reject the new schema rather than interpreting it as a timed grant. Existing
+timed grants and retained evidence remain unchanged. No new service keys, PQ
+keys, commissioning, or policy are needed when only changing the grant duration,
+unless the existing policy itself requires periodic expiry. A signed renewal is
+required: local configuration cannot extend a previously signed permission.
+Preparing a request leaves the current grant active until the renewal is imported.
+
+Until-revoked requests and grants use schema version 3, with signed fields
+`validity: "until-revoked"` and `not_after: null`. Null is not accepted in legacy
+v1/v2 timed requests. Version 3 retains the sequence and predecessor chain and
+supports both initial grants and renewals. The HTTP status reports
+`validity: "until-revoked"`, `not_after: null`, and, when effective, `state: "authorized"`.
+This authorization version is separate from PQ observation receipt version 4.
+
+The permission remains bound to the reviewed policy, keys, service, and kinds.
+Policy or signing-key changes require new operator approval. Local suspension,
+signed revocation, clock checks, and other issuance safeguards still apply.
+An indefinite grant can be superseded by a timed renewal. Verifiers must seek
+current lifecycle evidence: an old signed grant alone cannot establish that no
+later revocation exists. Expiry no longer provides an automatic upper limit on
+reliance on stale authorization evidence.
+
 ## Revoke
 
 Generate an unsigned template for the current head:
@@ -91,7 +135,8 @@ permission must fail closed; suspension is not a way to bypass corrupt evidence.
 ## Evidence format and preservation
 
 Initial version-1 grants remain valid and are retained byte-for-byte. New
-renewal requests and operator lifecycle events use schema version 2. Renewal
+timed renewal requests and revocations use schema version 2. Until-revoked
+requests and grants use version 3 as described above. Renewal
 requests retain the request schema and add `action: renew`, `sequence`, and
 `previous`. Renewed grants retain the authorization schema, copy those signed
 terms, and use the same scope, policy, and validity fields as the initial grant.

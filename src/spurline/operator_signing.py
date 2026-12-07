@@ -72,7 +72,7 @@ def prepare(action, data, service_npub, *, evidence=None, policy=None, history=N
                              operator_attestation_event_id=verified_chain.attestation.id)
         verified, content = _verify_request(request, commissioning, SimpleNamespace(
             service_npub=service_npub, service_management=management), policy, now=now, current=True)
-        if content['schema_version'] != 1:
+        if content.get('action') == 'renew':
             if not isinstance(history, dict) or not history.get('history'):
                 raise CommissioningError('renewal requires complete witness history via --history-file')
             validator = WitnessAuthorization(SimpleNamespace(
@@ -93,10 +93,12 @@ def prepare(action, data, service_npub, *, evidence=None, policy=None, history=N
                   request_expires_at=content['expires_at'], terms=json.loads(template['content']))
     if policy is not None:
         review['policy_utf8'] = policy
-    if action == 'sign-witness' and content['schema_version'] != 1:
+    if action == 'sign-witness' and content.get('action') == 'renew':
         review['renewal_history'] = dict(verified_entries=len(entries), head_event_id=head['id'],
             head_action=json.loads(head['content'])['action'],
             warning='Verify this is the latest head independently; omitted later events cannot be detected offline.')
+    if action == 'sign-witness' and content.get('validity') == 'until-revoked':
+        review['validity_warning'] = 'NO AUTOMATIC EXPIRY. Authorization continues until revoked; local suspension still blocks issuance.'
     return request, operator, template, review, context
 
 

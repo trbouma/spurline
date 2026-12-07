@@ -78,7 +78,11 @@ def test_remote_pq_round_trip():
         assert grant_body['service'] == request_body['service']
         assert grant_body['service']['pubkey'] == request['pubkey']
         assert grant_body['policy_sha256'] == request_body['policy_sha256'] == policy_hash
-        assert grant_body['not_before'] <= time.time() < grant_body['not_after']
+        assert grant_body['not_before'] <= time.time()
+        if grant_body['not_after'] is None:
+            assert grant_body['schema_version'] == 3 and grant_body['validity'] == 'until-revoked'
+        else:
+            assert time.time() < grant_body['not_after']
         assert 1415 in grant_body['subject_kinds']
         print('PASS: advertised PQ configuration and signed policy authorization')
 

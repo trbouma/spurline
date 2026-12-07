@@ -29,7 +29,7 @@ def _witness_content(event, schema):
         body = json.loads(event.content)
         if (not isinstance(body, dict) or body.get("schema") != schema
                 or type(body.get("schema_version")) is not int
-                or body["schema_version"] not in (1, 2)
+                or body["schema_version"] not in (1, 2, 3)
                 or canonical_json(body) != event.content):
             raise ValueError
         return body
@@ -53,12 +53,15 @@ def _verify_request(data, commissioning, settings, policy, *, now, current):
     issued = _integer(content.get("issued_at"), "issued_at")
     expires = _integer(content.get("expires_at"), "expires_at")
     start = _integer(content.get("not_before"), "not_before")
-    end = _integer(content.get("not_after"), "not_after")
+    indefinite = content['schema_version'] == 3
+    end = content.get('not_after') if indefinite else _integer(content.get('not_after'), 'not_after')
+    if indefinite and (end is not None or content.get('validity') != 'until-revoked'):
+        raise CommissioningError('v3 requires explicit until-revoked validity and null not_after')
     if issued != request.created_at or issued > now + MAX_CLOCK_SKEW_SECONDS:
         raise CommissioningError("invalid witness request issue time")
-    if start != issued or not 0 < end - start <= MAX_VALIDITY_SECONDS:
+    if start != issued or (not indefinite and not 0 < end - start <= MAX_VALIDITY_SECONDS):
         raise CommissioningError("invalid witness authorization validity interval")
-    if expires != min(issued + REQUEST_TTL_SECONDS, end):
+    if expires != (issued + REQUEST_TTL_SECONDS if indefinite else min(issued + REQUEST_TTL_SECONDS, end)):
         raise CommissioningError("invalid witness request deadline")
     if current and now >= expires:
         raise CommissioningError("witness request has expired")
@@ -82,13 +85,16 @@ def _verify_request(data, commissioning, settings, policy, *, now, current):
         "not_before": start, "not_after": end, "subject_kinds": kinds,
         "policy_sha256": hashlib.sha256(policy.encode("utf-8")).hexdigest(),
     }
-    if content["schema_version"] == 2:
+    if indefinite:
+        expected['validity'] = 'until-revoked'
+    if content["schema_version"] >= 2:
         sequence = _integer(content.get("sequence"), "sequence")
         previous = content.get("previous")
-        if (sequence < 2 or not isinstance(previous, str) or len(previous) != 64
+        initial = indefinite and sequence == 1 and previous is None
+        if not initial and (sequence < 2 or not isinstance(previous, str) or len(previous) != 64
                 or any(ch not in "0123456789abcdef" for ch in previous)):
             raise CommissioningError("invalid renewal predecessor")
-        expected.update(action="renew", sequence=sequence, previous=previous)
+        expected.update(action="authorize" if initial else "renew", sequence=sequence, previous=previous)
     if canonical_json(content) != canonical_json(expected):
         raise CommissioningError("witness request does not match commissioning or policy")
     for tag in (
@@ -115,12 +121,14 @@ def authorization_template(request):
         "subject_kinds": content["subject_kinds"], "policy_sha256": content["policy_sha256"],
         "sequence": content.get("sequence", 1), "previous": content.get("previous"),
     }
+    if content['schema_version'] == 3:
+        body['validity'] = 'until-revoked'
     return {
         "kind": 30078, "pubkey": content["requested_operator"], "created_at": issued,
         "content": canonical_json(body),
         "tags": [
             ["d", f"{AUTHORIZATION_SCHEMA}:{content['service']['pubkey']}" +
-             (f":{request['id']}" if content["schema_version"] == 2 else "")],
+             (f":{request['id']}" if content["schema_version"] >= 2 else "")],
             ["p", content["service"]["pubkey"], "", "service"],
             ["e", request["id"], "", "authorization-request"],
             ["e", content["commissioning_attestation"], "", "commissioning-attestation"],
@@ -192,7 +200,7 @@ class WitnessAuthorization:
             authorization_id = authorization.id
             if now < max(content["not_before"], authorization.created_at):
                 state = "not-yet-valid"
-            elif now >= content["not_after"]:
+            elif content['not_after'] is not None and now >= content["not_after"]:
                 state = "expired"
             else:
                 state = "authorized"
@@ -203,6 +211,7 @@ class WitnessAuthorization:
             "request_event_id": request.id, "policy_sha256": content["policy_sha256"],
             "subject_kinds": content["subject_kinds"],
             "not_before": content["not_before"], "not_after": content["not_after"],
+            "validity": content.get('validity', 'timed'),
         }
 
     def _history(self, db):
@@ -328,10 +337,13 @@ class WitnessAuthorization:
                 "history": history, "pending": pending, "pending_status": pending_status,
                 "local_controls": controls}
 
-    def request(self, policy_path: Path, *, valid_for: int, kinds: list[int], renew=False):
-        _integer(valid_for, "valid-for")
-        if not 0 < valid_for <= MAX_VALIDITY_SECONDS:
-            raise CommissioningError("valid-for must be 1..31536000 seconds")
+    def request(self, policy_path: Path, *, valid_for: int | None = None, kinds: list[int], renew=False, until_revoked=False):
+        if type(until_revoked) is not bool or (until_revoked and valid_for is not None):
+            raise CommissioningError('choose either valid-for or until-revoked')
+        if not until_revoked:
+            _integer(valid_for, "valid-for")
+            if not 0 < valid_for <= MAX_VALIDITY_SECONDS:
+                raise CommissioningError("valid-for must be 1..31536000 seconds")
         # Read bytes so the commitment preserves line endings and exact UTF-8 bytes.
         with policy_path.open("rb") as stream:
             raw = stream.read(MAX_POLICY_BYTES + 1)
@@ -353,8 +365,8 @@ class WitnessAuthorization:
                 "service": {"pubkey": keys.public_key_hex(), "type": "nostr-relay"},
                 "requested_operator": operator, "management": self.settings.service_management,
                 "commissioning_attestation": commissioning["operator_attestation_event_id"],
-                "issued_at": now, "expires_at": min(now + REQUEST_TTL_SECONDS, now + valid_for),
-                "nonce": secrets.token_hex(32), "not_before": now, "not_after": now + valid_for,
+                "issued_at": now, "expires_at": now + REQUEST_TTL_SECONDS if until_revoked else min(now + REQUEST_TTL_SECONDS, now + valid_for),
+                "nonce": secrets.token_hex(32), "not_before": now, "not_after": None if until_revoked else now + valid_for,
                 "subject_kinds": sorted(set(kinds)), "policy_sha256": hashlib.sha256(raw).hexdigest(),
             }
             if renew:
@@ -362,6 +374,9 @@ class WitnessAuthorization:
                 if now < head["created_at"]:
                     raise CommissioningError("clock precedes witness lifecycle head")
                 body.update(schema_version=2, action="renew", sequence=len(history) + 1, previous=head["id"])
+            if until_revoked:
+                body.update(schema_version=3, validity='until-revoked', action='renew' if renew else 'authorize',
+                            sequence=len(history) + 1, previous=self._event(history[-1])['id'] if history else None)
             event = Event(kind=78, created_at=now, content=canonical_json(body), tags=[
                 ["p", operator, "", "operator"],
                 ["e", commissioning["operator_attestation_event_id"], "", "commissioning-attestation"],
