@@ -1,10 +1,12 @@
 import json
+import pytest
 
 from fastapi.testclient import TestClient
 from stroma import Event, Keys
 
 from spurline.main import create_app
 from spurline.homepage import safe_profile_url
+from spurline.homepage import render_witness
 from spurline.store import EventStore
 from spurline.events import StoredEvent
 from test_commissioning import settings_for, complete_service, OPERATOR_KEYS
@@ -48,11 +50,12 @@ def test_homepage_commissioned_operator_and_signed_profile(tmp_path):
 
 def test_uncommissioned_does_not_claim_operator_authorization(tmp_path):
     settings = settings_for(tmp_path)
-    save_profile(settings, {'name': 'Not authorized'})
+    save_profile(settings, {'name': 'Uncommissioned profile name'})
     with TestClient(create_app(settings)) as client:
         html = client.get('/', headers={'accept': 'text/html'}).text
         assert 'Commissioned relay' not in html
-        assert 'Not authorized' not in html
+        assert 'Uncommissioned profile name' not in html
+        assert 'Authorization</dt><dd>Not authorized' in html
 
 
 def test_missing_and_invalid_profiles_leave_commissioning_visible(tmp_path):
@@ -73,3 +76,34 @@ def test_profile_urls_are_https_only():
                 'https://example.com\\evil', 'https://[bad']:
         assert safe_profile_url(url) is None
     assert safe_profile_url('https://example.com/?a=1&b=2') == 'https://example.com/?a=1&amp;b=2'
+
+
+def test_until_revoked_witness_summary():
+    html = render_witness({'state': 'authorized', 'witnessing_permitted': True,
+                          'validity': 'until-revoked', 'not_after': None,
+                          'subject_kinds': [1415, 1416]},
+                         enabled=True, pq_enabled=True, policy_matches=True)
+    assert 'Authorized until revoked' in html
+    assert 'PQ witnessing</dt><dd>Enabled' in html
+    assert '1415, 1416' in html
+    assert 'v1/witness-authorization' in html
+
+
+@pytest.mark.parametrize('state', ['expired', 'revoked', 'suspended', 'pending', 'not-authorized'])
+def test_inactive_witness_never_claims_pq_enabled(state):
+    html = render_witness({'state': state, 'witnessing_permitted': False,
+                          'validity': 'until-revoked', 'not_after': None},
+                         enabled=True, pq_enabled=True, policy_matches=True)
+    assert 'PQ witnessing</dt><dd>Enabled' not in html
+    assert 'Authorized until revoked' not in html
+    assert 'Configured; not issuing' in html
+
+
+def test_timed_and_policy_mismatch_witness_summary():
+    html = render_witness({'state': 'authorized', 'witnessing_permitted': True,
+                          'validity': 'timed', 'not_after': 1796074275},
+                         enabled=True, pq_enabled=True, policy_matches=False)
+    assert '2026-11-30 21:31 UTC' in html
+    assert 'Configured; not issuing' in html
+    assert 'Not confirmed' in html
+    assert 'PQ witnessing</dt><dd>Disabled' in render_witness({})

@@ -19,6 +19,16 @@ Images are fetched by the visitor's browser without a referrer; their host can
 still see that request. Missing or invalid metadata does not hide commissioning.
 JSON relay information responses are unchanged.
 
+The home page separately shows witness authorization, grant duration, automatic
+witnessing, PQ witnessing, approved subject kinds, and a link to witness evidence.
+An active explicit indefinite grant reads **Authorized until revoked**. PQ
+witnessing reads **Enabled** only when the worker and PQ signer are configured,
+current permission allows witnessing, and the active policy matches the key and
+clock mode. Expired, revoked, suspended, disabled or mismatched configurations do
+not show PQ witnessing as enabled. Timed grants display their expiry in UTC.
+Clock health and per-event issuance checks still apply; this is not a promise
+that every accepted event receives a receipt. Reload the page for current status.
+
 ## Commissioning workflow
 
 For a task-oriented walkthrough, see the [witness operator runbook](witness-operator-runbook.md).

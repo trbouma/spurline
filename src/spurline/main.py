@@ -233,6 +233,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
         info = await asyncio.to_thread(relay_info, configured)
         if "text/html" in request.headers.get("accept", "").lower():
             identity = info["service_identity"]
+            witness_status = await asyncio.to_thread(WitnessAuthorization(configured).show)
+            policy_matches = bool(relay.witness and relay.witness._policy_allows_mode(witness_status))
             profile = None
             if identity['state'] == 'commissioned' and identity['operator']:
                 profile = await operator_profile(store, identity['operator'])
@@ -250,6 +252,10 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                     service_state=identity["state"],
                     operator_npub=identity['operator'],
                     profile=profile,
+                    witness_status=witness_status,
+                    witness_enabled=bool(relay.witness),
+                    pq_witness_enabled=bool(relay.pq_backend and configured.pq_witness_key_file),
+                    witness_policy_matches=policy_matches,
                 )
             )
         return info

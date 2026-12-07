@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from html import escape
+from datetime import datetime, timezone
 import json
 from urllib.parse import urlsplit
 
@@ -66,6 +67,40 @@ def render_operator(npub, profile):
     </section>'''
 
 
+def render_witness(status, *, enabled=False, pq_enabled=False, policy_matches=False):
+    status = status or {}
+    state = status.get('state', 'not-authorized')
+    permitted = state == 'authorized' and status.get('witnessing_permitted') is True
+    indefinite = status.get('validity') == 'until-revoked' and status.get('not_after') is None
+    label = 'Authorized until revoked' if permitted and indefinite else {
+        'authorized': 'Authorized', 'expired': 'Expired', 'revoked': 'Revoked',
+        'suspended': 'Suspended', 'pending': 'Awaiting operator approval',
+        'not-yet-valid': 'Not yet valid', 'request-expired': 'Request expired',
+    }.get(state, 'Not authorized')
+    end = status.get('not_after')
+    duration = 'Until revoked (no automatic expiry)' if indefinite else 'Not authorized'
+    if type(end) is int:
+        try:
+            duration = datetime.fromtimestamp(end, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+        except (ValueError, OverflowError, OSError):
+            duration = 'Invalid expiry'
+    pq = 'Disabled'
+    if pq_enabled:
+        pq = 'Enabled' if enabled and permitted and policy_matches else 'Configured; not issuing'
+    rows = [('Authorization', label), ('Grant duration', duration),
+            ('Automatic witnessing', 'Enabled' if enabled else 'Disabled'),
+            ('PQ witnessing', pq),
+            ('Policy and signing key', 'Match' if policy_matches else 'Not confirmed'),
+            ('Subject kinds', ', '.join(str(k) for k in status.get('subject_kinds', [])) or 'None'),
+            ('Witness receipt kind', '1418 (experimental)')]
+    details = ''.join(f'<div class="row"><dt>{escape(name)}</dt><dd>{escape(value)}</dd></div>' for name, value in rows)
+    return f'''<section class="operator" aria-labelledby="witness-heading">
+      <h2 id="witness-heading">Witness authorization</h2><dl>{details}</dl>
+      <p class="operator-note">Receipts report observation, not approval of a record's contents.
+      Clock and issuance safeguards still apply; this status does not guarantee a receipt for every event.</p>
+      <a href="v1/witness-authorization">View witness authorization evidence</a></section>'''
+
+
 def render_homepage(
     *,
     version: str,
@@ -78,6 +113,10 @@ def render_homepage(
     service_state: str,
     operator_npub: str | None = None,
     profile: dict | None = None,
+    witness_status: dict | None = None,
+    witness_enabled: bool = False,
+    pq_witness_enabled: bool = False,
+    witness_policy_matches: bool = False,
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -95,6 +134,8 @@ def render_homepage(
     }
 
     operator = render_operator(operator_npub, profile) if service_state == 'commissioned' and operator_npub else ''
+    witness = render_witness(witness_status, enabled=witness_enabled,
+                             pq_enabled=pq_witness_enabled, policy_matches=witness_policy_matches)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -411,6 +452,7 @@ def render_homepage(
     </section>
 
     {operator}
+    {witness}
 
     <div class="grid">
       <section class="panel">
