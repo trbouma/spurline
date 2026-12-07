@@ -7,6 +7,7 @@ from stroma import Event, Keys
 from spurline.main import create_app
 from spurline.homepage import safe_profile_url
 from spurline.homepage import render_witness
+from spurline.homepage import render_pq, render_homepage
 from spurline.store import EventStore
 from spurline.events import StoredEvent
 from test_commissioning import settings_for, complete_service, OPERATOR_KEYS
@@ -56,6 +57,8 @@ def test_uncommissioned_does_not_claim_operator_authorization(tmp_path):
         assert 'Commissioned relay' not in html
         assert 'Uncommissioned profile name' not in html
         assert 'Authorization</dt><dd>Not authorized' in html
+        assert 'PQ event verification</dt><dd>Disabled' in html
+        assert 'No active PQ witness signing key is loaded' in html
 
 
 def test_missing_and_invalid_profiles_leave_commissioning_visible(tmp_path):
@@ -107,3 +110,37 @@ def test_timed_and_policy_mismatch_witness_summary():
     assert 'Configured; not issuing' in html
     assert 'Not confirmed' in html
     assert 'PQ witnessing</dt><dd>Disabled' in render_witness({})
+
+
+@pytest.mark.parametrize('algorithm,size', [('ML-DSA-44', 1312), ('ML-DSA-65', 1952), ('ML-DSA-87', 2592)])
+def test_public_pq_signing_key_details(algorithm, size):
+    import hashlib
+    public = 'ab' * size
+    html = render_pq(verification_enabled=True, public_key=public,
+                     algorithm=algorithm, issuing=True)
+    assert 'PQ event verification</dt><dd>Enabled' in html
+    assert 'PQ witness receipt issuance</dt><dd>Enabled' in html
+    assert algorithm in html
+    assert f'{size:,} bytes' in html
+    assert hashlib.sha256(bytes.fromhex(public)).hexdigest() in html
+    assert f'<code>{public}</code>' in html
+    assert 'View full public signing key' in html
+
+
+@pytest.mark.parametrize('state,policy_matches,enabled,expected', [
+    ('authorized', True, True, 'Enabled'),
+    ('authorized', False, True, 'Not issuing'),
+    ('revoked', True, True, 'Not issuing'),
+    ('expired', True, True, 'Not issuing'),
+    ('suspended', True, True, 'Not issuing'),
+    ('authorized', True, False, 'Not issuing'),
+])
+def test_homepage_pq_issuance_requires_authorization(state, policy_matches, enabled, expected):
+    html = render_homepage(version='test', relay_url='ws://localhost', verify_signatures=True,
+        supported_nips=[1], service_npub=None, service_fips_ipv6_address=None,
+        service_management='local', service_state='commissioned',
+        witness_status={'state': state, 'witnessing_permitted': True},
+        witness_enabled=enabled, pq_witness_enabled=True, witness_policy_matches=policy_matches,
+        pq_verification_enabled=True, pq_public_key='ab' * 1312, pq_algorithm='ML-DSA-44')
+    assert f'PQ witness receipt issuance</dt><dd>{expected}' in html
+    assert 'PQ event verification</dt><dd>Enabled' in html

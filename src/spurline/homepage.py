@@ -5,12 +5,41 @@ from __future__ import annotations
 from html import escape
 from datetime import datetime, timezone
 import json
+import hashlib
 from urllib.parse import urlsplit
 
 from stroma import Keys
 
 from .events import validate_event
 from .storage import StorageError
+from .pq import PQ_PROFILES
+
+
+def render_pq(*, verification_enabled=False, public_key=None, algorithm=None,
+              issuing=False):
+    rows = [('PQ event verification', 'Enabled' if verification_enabled else 'Disabled'),
+            ('PQ witness receipt issuance', 'Enabled' if issuing else 'Not issuing')]
+    key_details = '<p>No active PQ witness signing key is loaded.</p>'
+    if public_key and algorithm:
+        fingerprint = hashlib.sha256(bytes.fromhex(public_key)).hexdigest()
+        rows.extend([('Signing algorithm', algorithm),
+                     ('Signing profile', PQ_PROFILES[algorithm]),
+                     ('Public key size', f'{len(public_key) // 2:,} bytes'),
+                     ('Public key fingerprint (SHA-256)', fingerprint)])
+        key_details = f'''<details class="pq-key"><summary>View full public signing key</summary>
+          <p><code>{escape(public_key)}</code></p></details>'''
+    details = ''.join(f'<div class="row"><dt>{escape(name)}</dt><dd>{escape(value)}</dd></div>'
+                      for name, value in rows)
+    return f'''<section class="operator" aria-labelledby="pq-heading">
+      <h2 id="pq-heading">Post-quantum capabilities</h2>
+      <p>Spurline supports verification of PQ-signed records and issuance of PQ-signed
+      witness receipts. These are separate capabilities; their current status is shown below.</p>
+      <dl>{details}</dl>{key_details}
+      <p class="operator-note">The key above signs kind 1418 witness receipts, not the original records.
+      Its fingerprint identifies the public key; it is not a substitute for checking the signed
+      witness authorization and policy. Private signing keys are never displayed.</p>
+      <a href="v1/witness-authorization">View authorization and signing-key policy</a>
+    </section>'''
 
 
 async def operator_profile(store, npub):
@@ -117,6 +146,9 @@ def render_homepage(
     witness_enabled: bool = False,
     pq_witness_enabled: bool = False,
     witness_policy_matches: bool = False,
+    pq_verification_enabled: bool = False,
+    pq_public_key: str | None = None,
+    pq_algorithm: str | None = None,
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -136,6 +168,12 @@ def render_homepage(
     operator = render_operator(operator_npub, profile) if service_state == 'commissioned' and operator_npub else ''
     witness = render_witness(witness_status, enabled=witness_enabled,
                              pq_enabled=pq_witness_enabled, policy_matches=witness_policy_matches)
+    status = witness_status or {}
+    pq = render_pq(verification_enabled=pq_verification_enabled,
+                   public_key=pq_public_key, algorithm=pq_algorithm,
+                   issuing=bool(pq_public_key and pq_witness_enabled and witness_enabled
+                                and witness_policy_matches and status.get('state') == 'authorized'
+                                and status.get('witnessing_permitted') is True))
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -336,6 +374,9 @@ def render_homepage(
     .row:first-child {{ padding-top: 0; border-top: 0; }}
     dt {{ color: var(--muted); font-size: 0.82rem; }}
     dd {{ margin: 0; overflow-wrap: anywhere; font-size: 0.86rem; font-weight: 650; }}
+    .pq-key {{ margin-top: 1rem; min-width: 0; }}
+    .pq-key summary {{ cursor: pointer; }}
+    .pq-key code {{ overflow-wrap: anywhere; white-space: normal; font-size: 0.8rem; }}
 
     .features {{
       display: grid;
@@ -453,6 +494,7 @@ def render_homepage(
 
     {operator}
     {witness}
+    {pq}
 
     <div class="grid">
       <section class="panel">

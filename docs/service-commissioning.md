@@ -2,6 +2,20 @@
 
 ## Public home page
 
+The **Post-quantum capabilities** section distinguishes PQ event verification from
+PQ witness receipt issuance. Verification requires the PQ backend and signature
+verification to be enabled. Issuance additionally requires a loaded signing key,
+automatic witnessing, current authorization, and a matching signed policy.
+Clock and other issuance safeguards still apply.
+
+For the loaded witness key, the page displays its ML-DSA algorithm, event signing
+profile, public-key size, and SHA-256 fingerprint of the raw public-key bytes.
+An expandable section contains the full hexadecimal public key. Only public
+material is displayed, never the secret key or key-file contents. This key signs
+kind 1418 receipts; original records retain their authors' signatures. Follow the
+authorization evidence link to check the policy binding rather than treating the
+displayed key or fingerprint alone as proof of authority.
+
 When retained commissioning evidence verifies, the browser home page shows
 **Commissioned relay**, the authorizing operator's npub, and a link to
 `/v1/service-identity`. This describes the signed service/operator relationship,

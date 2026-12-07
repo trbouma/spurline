@@ -235,6 +235,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             identity = info["service_identity"]
             witness_status = await asyncio.to_thread(WitnessAuthorization(configured).show)
             policy_matches = bool(relay.witness and relay.witness._policy_allows_mode(witness_status))
+            pq_key = relay.witness.pq_key if relay.witness else None
             profile = None
             if identity['state'] == 'commissioned' and identity['operator']:
                 profile = await operator_profile(store, identity['operator'])
@@ -256,6 +257,9 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                     witness_enabled=bool(relay.witness),
                     pq_witness_enabled=bool(relay.pq_backend and configured.pq_witness_key_file),
                     witness_policy_matches=policy_matches,
+                    pq_verification_enabled=bool(relay.pq_backend and configured.verify_signatures),
+                    pq_public_key=pq_key.public_key if pq_key else None,
+                    pq_algorithm=pq_key.algorithm if pq_key else None,
                 )
             )
         return info
