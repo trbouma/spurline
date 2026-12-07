@@ -6,6 +6,20 @@ __pycache__/
 # C extensions
 *.so
 
+# Local commissioning and witness-signing exports
+/commissioning-state.json
+/commissioning.json
+/witness-history.json
+/witness-policy-pq.txt
+/witness-request.json
+/witness-renewal-request.json
+/witness-renewal-signed.json
+/spurline.sqlite3
+/spurline.sqlite3-*
+/spurline.sqlite3.service.sqlite3
+/spurline.sqlite3.service.sqlite3-*
+
+
 # Distribution / packaging
 .Python
 build/
