@@ -94,6 +94,11 @@ witnessing, prepare the exact policy binding the PQ public key first.
 
 On the relay host, export public evidence and request 30 days of authorization:
 
+To request permission without automatic expiry, replace `--valid-for 2592000`
+with `--until-revoked`. This requires the updated relay and signer. The operator
+must explicitly approve the no-expiry terms; the request still expires after
+24 hours. See [authorization until revoked](witness-lifecycle.md#authorization-until-revoked).
+
 ```bash
 docker compose exec -T spurline spurline service show > commissioning.json
 docker compose exec -T spurline spurline service witness renew \
