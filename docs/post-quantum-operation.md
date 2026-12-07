@@ -97,6 +97,10 @@ approval of the exact policy bytes. For an existing grant, request and authorize
 a renewal containing the new policy. The signed policy digest binds the PQ key
 to the commissioned service; local key configuration alone grants no authority.
 
+The grant can be timed or explicitly [authorized until revoked](witness-lifecycle.md#authorization-until-revoked).
+Changing from a timed grant requires a signed renewal, not new keys or
+commissioning. This does not change the experimental PQ receipt format.
+
 Set the following in addition to record acceptance configuration:
 
 ```bash
