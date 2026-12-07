@@ -5,6 +5,9 @@ description: Enable experimental ML-DSA-44 records and operator-authorized PQ wi
 
 # Post Quantum Records and Receipts
 
+For a plain-language account of the deployed test, the three key roles, and
+the authorization process, see the [December 2026 remote PQ witness milestone](pq-witness-milestone.md).
+
 Spurline can optionally accept ML-DSA-44/65/87 signed records and issue ML-DSA
 observation receipts. Both use the Stroma backend and wire convention already
 used by PQRelay. Classical operation remains the default; no PQ library is loaded
