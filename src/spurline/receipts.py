@@ -71,11 +71,11 @@ def verify_receipt(receipt, subject, *, pq_backend=None):
         fields |= {"receipt_profile", "witness_service_pubkey", "clock_mode"}
         if (event_profile(receipt) == CLASSICAL_PROFILE or body.get("receipt_profile") != event_profile(receipt)
                 or body.get("clock_mode") not in ("bounded", "operational", "system")):
-            raise CommissioningError("v4 requires an ML-DSA-44 receipt and explicit clock mode")
+            raise CommissioningError("v4 requires a PQ receipt and explicit clock mode")
         public = body.get("witness_service_pubkey")
         if not isinstance(public, str) or len(public) != 64 or any(c not in '0123456789abcdef' for c in public):
             raise CommissioningError("invalid classical service binding")
-    elif len(receipt["pubkey"]) != 64 or len(subject["pubkey"]) != 64:
+    elif event_profile(receipt) != CLASSICAL_PROFILE or event_profile(subject) != CLASSICAL_PROFILE:
         raise CommissioningError("PQ receipts and subjects require version 4")
     if set(body) != fields or canonical_json(body) != receipt["content"]:
         raise CommissioningError("receipt fields or canonical encoding do not match profile")

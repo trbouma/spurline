@@ -84,7 +84,7 @@ def validate_event(event: Any, *, verify_signature: bool = True, pq_backend=None
         raise EventValidationError(str(exc)) from exc
     is_pq = algorithm != 'schnorr'
     if is_pq and (pq_backend is None or not verify_signature):
-        raise EventValidationError("ML-DSA requires enabled PQ verification")
+        raise EventValidationError("PQ signatures require enabled PQ verification")
     if (not isinstance(event["created_at"], int) or isinstance(event["created_at"], bool)
             or not 0 <= event["created_at"] < 2**63):
         raise EventValidationError("created_at must be an integer")

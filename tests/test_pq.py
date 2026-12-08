@@ -39,7 +39,7 @@ class WiringBackend:
     def generate_signing_keypair(self):
         seed = os.urandom(32)
         sizes = ALGORITHMS[self.algorithm]
-        return SimpleNamespace(public_key=seed * (sizes.public_bytes // 32), secret_key=seed * (sizes.secret_bytes // 32))
+        return SimpleNamespace(public_key=(seed * 100)[:sizes.public_bytes], secret_key=(seed * 200)[:sizes.secret_bytes])
 
     def sign(self, message, secret_key, *, context):
         assert context == b''
@@ -60,7 +60,7 @@ def backend(request):
     return load_backend(path)
 
 
-@pytest.fixture(params=['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'])
+@pytest.fixture(params=['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
 def key(tmp_path, backend, request):
     path = tmp_path / 'pq-key.json'
     generate_witness_key(path, backend, algorithm=request.param)
@@ -73,7 +73,8 @@ def pq_event(key, backend, **changes):
     return sign_event(fields, key, backend)
 
 
-def test_remote_runner_against_local_app(tmp_path, backend, monkeypatch):
+@pytest.mark.parametrize('subject_algorithm', ['ML-DSA-44', 'SLH-DSA-SHA2-128f'])
+def test_remote_runner_against_local_app(tmp_path, backend, monkeypatch, subject_algorithm):
     from contextlib import contextmanager, nullcontext
     import test_remote_pq as remote
 
@@ -92,7 +93,7 @@ def test_remote_runner_against_local_app(tmp_path, backend, monkeypatch):
     monkeypatch.setattr(remote, 'load_backend', lambda path: backend)
     monkeypatch.setenv('SPURLINE_TEST_REMOTE_URL', 'http://testserver')
     monkeypatch.setenv('SPURLINE_TEST_LIBOQS_PATH', '/test')
-    monkeypatch.setenv('SPURLINE_TEST_REMOTE_ALGORITHM', 'ML-DSA-44')
+    monkeypatch.setenv('SPURLINE_TEST_REMOTE_ALGORITHM', subject_algorithm)
     with TestClient(create_app(settings)) as client:
         @contextmanager
         def connect(*args, **kwargs):
@@ -190,14 +191,15 @@ def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
             ws.send_json(['REQ', 'stored', {'authors': [key.public_key]}])
             assert ws.receive_json() == ['EVENT', 'stored', data]
             assert ws.receive_json() == ['EOSE', 'stored']
-            ws.send_json(['REQ', 'short', {'authors': [key.public_key[:64]]}])
+            short_key = key.public_key[:64] if len(key.public_key) > 64 else ('0' if key.public_key[0] != '0' else '1') + key.public_key[1:]
+            ws.send_json(['REQ', 'short', {'authors': [short_key]}])
             assert ws.receive_json() == ['EOSE', 'short']
-            assert not matches_filter(validate_event(data, pq_backend=backend), {'authors': [key.public_key[:64]]})
+            assert not matches_filter(validate_event(data, pq_backend=backend), {'authors': [short_key]})
         assert client.get('/info').json()['post_quantum']['enabled']
 
 
 @pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
-@pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87'])
+@pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
 def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
     path = tmp_path / 'witness.json'
     generate_witness_key(path, backend, algorithm=algorithm)

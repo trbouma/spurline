@@ -79,7 +79,7 @@ RUN git init /tmp/liboqs \
     && test "$(git -C /tmp/liboqs rev-parse HEAD)" = "${LIBOQS_REF}"
 RUN cmake -S /tmp/liboqs -B /tmp/liboqs/build -G Ninja \
        -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DOQS_BUILD_ONLY_LIB=ON \
-       -DOQS_USE_OPENSSL=ON '-DOQS_MINIMAL_BUILD=SIG_ml_dsa_44;SIG_ml_dsa_65;SIG_ml_dsa_87;KEM_ml_kem_768' \
+       -DOQS_USE_OPENSSL=ON '-DOQS_MINIMAL_BUILD=SIG_ml_dsa_44;SIG_ml_dsa_65;SIG_ml_dsa_87;KEM_ml_kem_768;SIG_slh_dsa_pure_sha2_128s;SIG_slh_dsa_pure_sha2_128f;SIG_slh_dsa_pure_sha2_192s;SIG_slh_dsa_pure_sha2_192f;SIG_slh_dsa_pure_sha2_256s;SIG_slh_dsa_pure_sha2_256f;SIG_slh_dsa_pure_shake_128s;SIG_slh_dsa_pure_shake_128f;SIG_slh_dsa_pure_shake_192s;SIG_slh_dsa_pure_shake_192f;SIG_slh_dsa_pure_shake_256s;SIG_slh_dsa_pure_shake_256f' \
        -DCMAKE_INSTALL_PREFIX=/opt/liboqs \
     && cmake --build /tmp/liboqs/build --parallel 4 \
     && cmake --install /tmp/liboqs/build \
@@ -93,7 +93,7 @@ COPY --from=pq-builder /opt/liboqs /opt/liboqs
 COPY --from=pq-builder --chown=spurline:spurline /app/.venv /app/.venv
 ENV SPURLINE_PQ_LIBOQS_PATH=/opt/liboqs/lib/liboqs.so
 USER spurline
-RUN python -c "from stroma.pq import PQBackend; PQBackend('/opt/liboqs/lib/liboqs.so')"
+RUN python -c "from stroma.pq import PQBackend; from stroma.event_algorithms import ALGORITHMS; [PQBackend('/opt/liboqs/lib/liboqs.so', algorithm=a) for a in ALGORITHMS if a != 'schnorr']"
 
 # Keep an unqualified docker build classical and lightweight.
 FROM runtime-base AS runtime

@@ -1,4 +1,4 @@
-"""Explicit opt-in Stroma ML-DSA-44 support, compatible with PQRelay."""
+"""Explicit opt-in Stroma PQ support, compatible with PQRelay."""
 from __future__ import annotations
 
 import json

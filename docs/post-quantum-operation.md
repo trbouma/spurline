@@ -8,7 +8,7 @@ description: Enable experimental ML-DSA-44 records and operator-authorized PQ wi
 For a plain-language account of the deployed test, the three key roles, and
 the authorization process, see the [December 2026 remote PQ witness milestone](pq-witness-milestone.md).
 
-Spurline can optionally accept ML-DSA-44/65/87 signed records and issue ML-DSA
+Spurline can optionally accept ML-DSA-44/65/87 and SLH-DSA signed records and issue PQ
 observation receipts. Both use the Stroma backend and wire convention already
 used by PQRelay. Classical operation remains the default; no PQ library is loaded
 unless explicitly enabled. PQ mode requires signature verification.
@@ -22,9 +22,9 @@ keep their existing wire representation.
 The signing profile follows the revised [NIP-PQ draft](https://github.com/trbouma/nips/blob/pqc/PQ.md).
 Without an `alg` tag, exact public-key length selects Schnorr or ML-DSA-44 as
 before. A present tag is authoritative and must be exactly one two-element tag,
-using `schnorr`, `ML-DSA-44`, `ML-DSA-65`, or `ML-DSA-87`. Unknown, malformed,
+using `schnorr`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, or an SLH-DSA profile below. Unknown, malformed,
 duplicate, or mismatched tags fail without fallback. ML-DSA-65/87 require an
-explicit tag. Kind numbers remain 0 through 65535 and never select the algorithm.
+explicit tag, as do all SLH-DSA profiles. Kind numbers remain 0 through 65535 and never select the algorithm.
 Receipt v4 is a separate application schema. The `alg` declaration is covered
 by the signature like every other tag. The draft's illustrative `delegation-signing`
 tag is not interpreted as authority by Spurline.
@@ -36,6 +36,47 @@ It is not a claim of FIPS certification or complete quantum-resistant identity:
 service commissioning and operator authorization still use classical signatures.
 
 ## Enable record acceptance
+
+### SLH-DSA opt-in
+
+The implementation additionally supports the twelve pure FIPS 205 profiles
+`SLH-DSA-SHA2-{128s,128f,192s,192f,256s,256f}` and
+`SLH-DSA-SHAKE-{128s,128f,192s,192f,256s,256f}` through Stroma. This is an
+experimental profile extension, not a claim that the linked NIP has been adopted.
+Every SLH-DSA event needs an explicit case-sensitive `alg` tag, including those
+with 32-byte public keys. Untagged 32-byte keys still mean Schnorr. Signatures
+cover the raw 32-byte event ID with empty context, using pure SLH-DSA, not
+HashSLH-DSA or legacy SPHINCS+.
+
+The `runtime-pq` Docker build now provisions all twelve parameter sets; rebuild
+on the deployment host after pushing the pinned Stroma commit first. Existing
+images lacking these native symbols continue to handle their existing algorithms
+but cannot accept SLH-DSA. No runtime download or fallback occurs.
+
+Witness signing remains ML-DSA-44 by default. To opt in, generate a **new** key:
+
+```sh
+spurline pq-keygen --file /data/witness-slh-key.json \
+  --liboqs-path /opt/liboqs/lib/liboqs.so \
+  --algorithm SLH-DSA-SHA2-128f
+```
+
+The generated key file uses `nostr-slh-dsa-sha2-128f-event-id-v1`. Use
+`Spurline-Receipt-Profile: slh-dsa-sha2-128f-v4` plus the full public key in the
+witness policy. Obtain a fresh operator-approved policy authorization before
+switching the configured key. Existing keys, grants, receipts, and defaults are
+not migrated or rewritten. The homepage displays the loaded signing algorithm
+and public key. Receipts remain schema v4 with an explicit `alg` tag.
+
+The remote test accepts `SPURLINE_TEST_REMOTE_ALGORITHM=SLH-DSA-SHA2-128f`;
+the subject algorithm and configured witness algorithm may differ. The client
+library must support both. This test publishes a permanent public test record.
+
+SLH-DSA signatures span 7,856 to 49,856 bytes before hexadecimal encoding.
+Keep message limits large enough (the default 1 MiB accommodates them) and
+benchmark signing and verification on the target hardware. Slow signing can
+delay witness queues; `s` variants prioritize smaller signatures over speed.
+Commissioning and operator authorization still use classical signatures.
 
 Install `poetry install --extras pq`. Provision native liboqs 0.16.0 separately,
 with ML-DSA-44/65/87 and ML-KEM-768 enabled. Older 44-only native builds retain

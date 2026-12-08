@@ -17,7 +17,7 @@ import pytest
 from websockets.sync.client import connect
 
 from spurline.events import validate_event
-from spurline.pq import WitnessKey, load_backend, sign_event
+from spurline.pq import WitnessKey, load_backend, sign_event, PQ_PROFILES
 from spurline.receipts import signed_event_digest, verify_pq_policy_binding
 
 
@@ -53,7 +53,7 @@ def test_remote_pq_round_trip():
     timeout = float(os.getenv('SPURLINE_TEST_REMOTE_TIMEOUT', '60'))
     assert math.isfinite(timeout) and timeout > 0
     algorithm = os.getenv('SPURLINE_TEST_REMOTE_ALGORITHM', 'ML-DSA-44')
-    assert algorithm in ('ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87')
+    assert algorithm in PQ_PROFILES
     with httpx.Client(timeout=min(timeout, 15)) as client:
         def get(path):
             response = client.get(target + path)
