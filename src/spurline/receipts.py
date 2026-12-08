@@ -33,11 +33,13 @@ def signed_event_digest(subject, *, pq_backend=None):
 
 
 def receipt_tags(subject, version=1, algorithm='ML-DSA-44'):
-    if type(version) is not int or version not in (1, 2, 3, 4):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise CommissioningError("unsupported receipt version")
     tags = [["e", subject["id"]], ["p", subject["pubkey"]],
             ["k", str(subject["kind"])], ["t", f"spurline-observation-receipt-v{version}"]]
     if version == 4 and algorithm != 'ML-DSA-44':
+        tags.append(['alg', algorithm])
+    if version == 5:
         tags.append(['alg', algorithm])
     return tags
 
@@ -64,20 +66,22 @@ def verify_receipt(receipt, subject, *, pq_backend=None):
     if not isinstance(body, dict):
         raise CommissioningError("receipt body must be an object")
     version = body.get("schema_version")
-    if type(version) is not int or version not in (1, 2, 3, 4):
+    if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise CommissioningError("unsupported receipt version")
     if version in (2, 3):
         fields |= {"clock_accuracy", "clock_basis"}
-    if version == 4:
+    if version in (4, 5):
         fields |= {"receipt_profile", "witness_service_pubkey", "clock_mode"}
-        if (event_profile(receipt) == CLASSICAL_PROFILE or body.get("receipt_profile") != event_profile(receipt)
+        if ((version == 4 and event_profile(receipt) == CLASSICAL_PROFILE) or body.get("receipt_profile") != event_profile(receipt)
                 or body.get("clock_mode") not in ("bounded", "operational", "system")):
-            raise CommissioningError("v4 requires a PQ receipt and explicit clock mode")
+            raise CommissioningError("receipt signing profile or explicit clock mode is invalid")
         public = body.get("witness_service_pubkey")
         if not isinstance(public, str) or len(public) != 64 or any(c not in '0123456789abcdef' for c in public):
             raise CommissioningError("invalid classical service binding")
+        if version == 5 and (event_profile(receipt) != CLASSICAL_PROFILE or public != receipt['pubkey']):
+            raise CommissioningError('v5 requires the classical service signer')
     elif event_profile(receipt) != CLASSICAL_PROFILE or event_profile(subject) != CLASSICAL_PROFILE:
-        raise CommissioningError("PQ receipts and subjects require version 4")
+        raise CommissioningError("PQ subjects require version 4 or 5; PQ receipts require version 4")
     if set(body) != fields or canonical_json(body) != receipt["content"]:
         raise CommissioningError("receipt fields or canonical encoding do not match profile")
     if (body["schema"] != RECEIPT_SCHEMA or type(body["schema_version"]) is not int
@@ -89,14 +93,14 @@ def verify_receipt(receipt, subject, *, pq_backend=None):
         if type(body[name]) is not int or not 0 <= body[name] <= MAX_SAFE_INTEGER:
             raise CommissioningError("receipt times must be nonnegative safe integers")
     uncertainty = body['clock_uncertainty_ms']
-    if version == 1 or (version == 4 and body['clock_mode'] == 'bounded'):
+    if version == 1 or (version in (4, 5) and body['clock_mode'] == 'bounded'):
         if type(uncertainty) is not int or not 0 <= uncertainty <= MAX_SAFE_INTEGER:
             raise CommissioningError("v1 requires a numeric clock uncertainty")
         if body['observed_at_ms'] + uncertainty > MAX_SAFE_INTEGER:
             raise CommissioningError("inconsistent receipt times")
-    elif version == 4:
+    elif version in (4, 5):
         if uncertainty is not None:
-            raise CommissioningError("operational/system v4 requires unspecified clock uncertainty")
+            raise CommissioningError("operational/system receipts require unspecified clock uncertainty")
     elif (uncertainty is not None or body['clock_accuracy'] != 'unspecified'
           or body['clock_basis'] != ('system-clock' if version == 3 else 'ntp-synchronized-system-clock')):
         raise CommissioningError("receipt requires explicit unspecified accuracy and matching clock basis")

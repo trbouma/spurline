@@ -61,10 +61,16 @@ Family names such as `ML-DSA` are insufficient: select a parameter set. An
 explicit algorithm that disagrees with the key file fails startup. There is no
 fallback or key generation on startup. The loaded algorithm appears on the
 homepage and in `/info` as `automatic_witness.signing_algorithm`; the configured
-value is exposed separately. Classical/PQ receipt versions and clock safeguards
-remain unchanged. Existing classical receipt profiles cover classical subjects
-only; use a PQ signer to witness PQ subjects. This change does not introduce a
-new classical-signature/PQ-subject receipt profile.
+value is exposed separately. Subject verification and receipt signing are
+independent: either a classical or PQ signer can witness either type of subject.
+Classical subjects with classical signers retain receipt versions 1--3; PQ
+signers retain version 4. A classical signer observing a PQ subject uses version
+5 with explicit subject and receipt profiles. Existing receipts remain unchanged.
+PQ subjects still require `SPURLINE_PQ_ENABLED=true` and a compatible liboqs
+backend, even when the witness uses its classical service key. Such receipts
+provide classical evidence of observation, not quantum-resistant witness evidence.
+Authorization, policy, and clock safeguards continue to apply in every combination.
+See [receipt wire formats](observation-receipt-v1.md#classical-receipts-for-pq-subjects-version-5).
 
 For PQ signing, keep `SPURLINE_PQ_ENABLED=true`, a compatible liboqs build, and
 `SPURLINE_PQ_WITNESS_KEY_FILE` pointing to the matching persistent key. Changing

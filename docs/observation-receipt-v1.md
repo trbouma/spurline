@@ -109,3 +109,35 @@ require a new schema/profile version and explicit migration. Registry conflicts
 discovered later require coordinated kind migration; do not silently reinterpret
 old signed receipts. The local receipt worker and clock-health gate are implemented;
 an application trust evaluator and external receipt fan-out remain separate work.
+## Classical receipts for PQ subjects (version 5)
+
+Subject verification is independent of receipt signing. The relay can verify
+an ML-DSA or SLH-DSA subject and sign its observation with the classical Schnorr
+service key. This combination uses schema version 5; versions 1--4 retain their
+existing fields, signatures, and verification rules.
+
+Version 5 uses the version-4 body fields, including `subject_profile`,
+`receipt_profile`, `witness_service_pubkey`, and explicit `clock_mode`.
+The receipt profile is `nostr-schnorr-secp256k1-v1`; the service public key must
+equal the receipt event's Schnorr public key. The subject profile describes the
+subject's actual algorithm independently. The signed-event digest still binds
+the exact verified subject ID and signature.
+
+Tags are the ordered `e`, `p`, `k`, and `t` tags followed by `['alg', 'schnorr']`;
+the `t` marker is `spurline-observation-receipt-v5`. Bounded clock mode requires
+numeric uncertainty, while operational and system modes require null uncertainty,
+as in version 4. Kind 1418 receipts cannot themselves be witnessed.
+
+Automatic issuance uses v5 for classical signers observing PQ subjects, v1--3
+for classical-on-classical observations, and v4 for PQ signers observing either
+type. Verifiers accept v5 classical subjects as well, but issuance preserves the
+older classical formats. Older verifiers reject v5 until upgraded. `/info` keeps
+the existing default `receipt_version` and additionally advertises
+`pq_subject_receipt_version`; issuance still requires PQ verification support.
+
+A classical receipt does not weaken the original PQ signature, but its witness
+attestation is only classically secured. Verification requires both signatures
+to validate and does not itself establish operator trust or time accuracy.
+For v5, validate the classical service's commissioning and witness authorization,
+approved policy digest, kind scope, and clock requirements independently. The
+PQ-specific `verify_pq_policy_binding` helper remains restricted to v4 PQ receipts.

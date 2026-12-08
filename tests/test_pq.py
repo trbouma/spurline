@@ -26,6 +26,7 @@ from spurline.store import EventStore
 from spurline.witness import WitnessAuthorization
 from test_commissioning import settings_for, complete_service
 from test_witness import signed_authorization
+from spurline.commissioning import CommissioningError, canonical_json
 
 
 class WiringBackend:
@@ -71,6 +72,58 @@ def pq_event(key, backend, **changes):
     fields = dict(kind=1415, created_at=int(time.time()) - 10, tags=[['t', 'test']], content='record')
     fields.update(changes)
     return sign_event(fields, key, backend)
+
+
+@pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
+def test_classical_witness_of_pq_subject(tmp_path, backend, key, mode):
+    settings = replace(settings_for(tmp_path), witness_enabled=True,
+        witness_algorithm='classical', witness_clock_mode=mode,
+        witness_clock_file=tmp_path / 'clock.json', pq_enabled=True,
+        pq_liboqs_path=Path('/test'))
+    complete_service(settings)
+    policy = tmp_path / 'policy.txt'
+    policy.write_text('Classical service witness\n' + (
+        f'Spurline-Clock-Profile: {mode}-v1\n' if mode != 'bounded' else ''))
+    authority = WitnessAuthorization(settings)
+    authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[1415])))
+    store = EventStore(settings.database_path)
+    try:
+        worker = AutomaticWitness(settings, store, pq_backend=backend)
+        worker.clock.sample = lambda: (int(time.time() * 1000) + 3000, 10 if mode == 'bounded' else None)
+        subject = pq_event(key, backend)
+        digest = signed_event_digest(subject, pq_backend=backend)
+        worker.accept(validate_event(subject, pq_backend=backend))
+        # The stored observation survives a worker restart without a PQ signing key.
+        worker = AutomaticWitness(settings, store, pq_backend=backend)
+        worker.clock.sample = lambda: (int(time.time() * 1000) + 3000, 10 if mode == 'bounded' else None)
+        worker.issue(digest)
+        receipt = json.loads(store.witness_rows(digest)[0]['receipt'])
+        body = verify_receipt(receipt, subject, pq_backend=backend)
+        assert body['schema_version'] == 5
+        assert body['receipt_profile'] == 'nostr-schnorr-secp256k1-v1'
+        assert body['subject_profile'] == PQ_PROFILES[key.algorithm]
+        assert body['witness_service_pubkey'] == receipt['pubkey']
+        assert body['clock_mode'] == mode
+        assert ['alg', 'schnorr'] in receipt['tags']
+        assert worker.status(digest)['state'] == 'issued'
+        for field, wrong in [('subject_profile', 'nostr-schnorr-secp256k1-v1'),
+                             ('receipt_profile', PQ_PROFILES[key.algorithm]),
+                             ('witness_service_pubkey', '00' * 32),
+                             ('signed_event_digest', '00' * 32),
+                             ('clock_mode', 'unknown')]:
+            bad = Event(kind=1418, created_at=receipt['created_at'], tags=receipt['tags'],
+                        content=canonical_json({**body, field: wrong}))
+            bad.sign(Keys(priv_k=settings.service_nsec))
+            with pytest.raises(CommissioningError):
+                verify_receipt(bad.data(), subject, pq_backend=backend)
+        with pytest.raises(CommissioningError):
+            verify_pq_policy_binding(receipt, subject, policy=policy.read_text(),
+                service_pubkey=receipt['pubkey'], pq_backend=backend)
+        invalid = {**subject, 'sig': '00' * (len(subject['sig']) // 2)}
+        with pytest.raises(EventValidationError):
+            verify_receipt(receipt, invalid, pq_backend=backend)
+    finally:
+        store.close()
 
 
 @pytest.mark.parametrize('subject_algorithm', ['ML-DSA-44', 'SLH-DSA-SHA2-128f'])

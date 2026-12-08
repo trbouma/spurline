@@ -164,6 +164,11 @@ export SPURLINE_PQ_WITNESS_KEY_FILE=/absolute/path/to/witness-pq.json
 
 Keep the existing service secret and clock configuration. The witness now issues
 v4 receipts for eligible classical AND PQ subjects (default kinds 1415 and 1416).
+Classical Schnorr witnesses can also observe PQ subjects, using the
+[version-5 receipt format](observation-receipt-v1.md#classical-receipts-for-pq-subjects-version-5).
+This requires the PQ verification backend but no PQ witness signing key.
+The subject remains PQ-signed; the classical receipt does not provide
+quantum-resistant evidence of the witness's observation.
 Choose the receipt algorithm and subject kinds using the
 [witness configuration settings](automatic-witness-operation.md#receipt-algorithm-and-subject-kinds).
 Without a configured PQ witness key, ordinary classical witnessing continues;

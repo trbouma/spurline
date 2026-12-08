@@ -130,8 +130,6 @@ class AutomaticWitness:
             digest = signed_event_digest(event.to_dict(), pq_backend=self.pq_backend)
         except (EventValidationError, CommissioningError):
             return self.store.save(event)
-        if event_profile(event.to_dict()) != CLASSICAL_PROFILE and not self.pq_key:
-            return self.store.save(event)
         with self.lock, self.authority.service.connection() as db:
             try:
                 view = self._view(db)
@@ -143,7 +141,7 @@ class AutomaticWitness:
             except (CommissioningError, ClockUnavailable):
                 return self.store.save(event)
             job = dict(subject=event.to_dict(), signed_event_digest=digest,
-                       receipt_version=self.settings.witness_receipt_version,
+                       receipt_version=self._receipt_version(event.to_dict()),
                        receipt_algorithm=self.signing_algorithm,
                        observed_at_ms=now, clock_uncertainty_ms=uncertainty,
                        authorization_event_id=view['authorization_event_id'],
@@ -151,6 +149,11 @@ class AutomaticWitness:
                        pq_receipt_pubkey=self.pq_key.public_key if self.pq_key else None,
                        witness_pubkey=Keys(priv_k=self.settings.service_nsec).public_key_hex())
             return self.store.save(event, witness_job=job, queue_limit=self.settings.witness_queue_limit)
+
+    def _receipt_version(self, subject):
+        if not self.pq_key and event_profile(subject) != CLASSICAL_PROFILE:
+            return 5
+        return self.settings.witness_receipt_version
 
     def issue(self, digest):
         # Serialize with administrative authorization/suspension changes, including
@@ -169,7 +172,7 @@ class AutomaticWitness:
                         or job['subject']['kind'] not in view.get('subject_kinds', [])
                         or job.get('receipt_algorithm', self.signing_algorithm) != self.signing_algorithm
                         or not self._policy_allows_mode(view)
-                        or job.get('receipt_version', 1) != self.settings.witness_receipt_version
+                        or job.get('receipt_version', 1) != self._receipt_version(job['subject'])
                         or view['authorization_event_id'] != job['authorization_event_id']
                         or job['witness_pubkey'] != Keys(priv_k=self.settings.service_nsec).public_key_hex()
                         or job.get('pq_receipt_pubkey') != (self.pq_key.public_key if self.pq_key else None)
@@ -194,14 +197,15 @@ class AutomaticWitness:
             if version in (2, 3):
                 body.update(clock_accuracy='unspecified', clock_basis=(
                     'system-clock' if version == 3 else 'ntp-synchronized-system-clock'))
-            if version == 4:
-                body.update(receipt_profile=PQ_PROFILES[self.pq_key.algorithm], witness_service_pubkey=job['witness_pubkey'],
+            if version in (4, 5):
+                body.update(receipt_profile=PQ_PROFILES[self.pq_key.algorithm] if self.pq_key else CLASSICAL_PROFILE, witness_service_pubkey=job['witness_pubkey'],
                             clock_mode=self.settings.witness_clock_mode)
+            if version == 4:
                 receipt = sign_event(dict(kind=WITNESS_KIND, created_at=now // 1000,
                     content=canonical_json(body), tags=receipt_tags(subject, version, self.pq_key.algorithm)), self.pq_key, self.pq_backend)
             else:
                 event = Event(kind=WITNESS_KIND, created_at=now // 1000,
-                              content=canonical_json(body), tags=receipt_tags(subject, version))
+                              content=canonical_json(body), tags=receipt_tags(subject, version, 'schnorr'))
                 event.sign(Keys(priv_k=self.settings.service_nsec))
                 receipt = event.data()
             verify_receipt(receipt, subject, pq_backend=self.pq_backend)
