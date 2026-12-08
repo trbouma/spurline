@@ -8,7 +8,7 @@ description: Commission a Spurline instance and authorize its observation witnes
 ## What is available
 
 Operators can commission a Spurline identity and separately authorize it as an
-observation witness for OpenETR kinds 1415 and 1416. Both exchanges retain signed
+observation witness for specified subject kinds (default OpenETR kinds 1415 and 1416). Both exchanges retain signed
 evidence and expose it for independent verification.
 
 **Automatic Witness Records are opt-in.** Durable jobs, clock-health
@@ -85,7 +85,8 @@ npub, not just the success state.
 The policy should identify its owner and version and explain:
 
 - What the relay observes: a complete signed event with a verified ID and signature.
-- Which subject kinds are permitted; initially 1415 and 1416 only.
+- Which subject kinds are permitted; defaults are 1415 and 1416. Other kinds
+  require explicit signed approval and local selection; receipt kind 1418 is prohibited.
 - Clock sources, synchronization monitoring, allowed uncertainty, clock-jump
   handling, and circumstances in which witnessing must stop.
 - Retention, publication destinations, export arrangements, and removal exceptions.

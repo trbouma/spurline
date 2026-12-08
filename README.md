@@ -63,11 +63,14 @@ operator key stays outside Spurline. Public evidence is available at
 for the exchange, container commands, and trust boundaries.
 
 The separate `spurline service witness` commands request, import, verify, and
-publish operator authorization for witnessing OpenETR kinds 1415 and 1416 under
+publish operator authorization for witnessing configured kinds (default 1415 and 1416) under
 a specific public policy and validity period. Authorization is implemented;
 automatic local receipt issuance is opt-in. See
 [Automatic Witness Operation](docs/automatic-witness-operation.md) for setup,
-clock-monitor requirements, recovery and receipt discovery.
+clock-monitor requirements, recovery and receipt discovery. Select classical,
+ML-DSA, or SLH-DSA receipt signing with `SPURLINE_WITNESS_ALGORITHM`; select
+subject kinds with `SPURLINE_WITNESS_KINDS`. The signed grant remains the upper
+bound on scope, and receipt kind 1418 cannot itself be witnessed.
 
 Witness lifecycle commands now include `renew`, `revocation-request`, `revoke`,
 `suspend`, `resume`, and `history`. See the [lifecycle guide](docs/witness-lifecycle.md)

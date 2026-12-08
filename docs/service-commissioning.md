@@ -1,5 +1,33 @@
 # Service commissioning
 
+## Operator authorization and authority to operate
+
+The dashboard uses **Operator authorization** for the verified signed
+service/operator relationship. These terms describe different aspects of deployment:
+
+| Term | Meaning in Spurline |
+| --- | --- |
+| Commissioning | The process of establishing a service identity and its signed relationship with an operator. |
+| Operator authorization | The operator approval evidenced by that relationship; it does not grant every service capability. |
+| Witness authorization | Separate signed permission to issue receipts within approved subject kinds and policy, including the PQ signing profile and public key where applicable. |
+| Active configuration | The local settings and loaded signer, which must remain within the authorized scope to issue receipts. |
+
+A formal **authority to operate (ATO)** is a broader organizational decision.
+The [Shared Services Canada audit of Security Assessment and Authorization](https://www.canada.ca/en/shared-services/corporate/about-us/transparency/audits-evaluations/2020-21/audit-security-assessment-authorization-march-2020.html)
+describes it as a security risk management decision accepting residual risk
+based on a security assessment, with ongoing responsibilities. A cryptographic
+signature alone does not establish that those activities have occurred.
+
+Spurline provides cryptographic evidence of operator authorization. It does not,
+by itself, establish that a security assessment has been completed or that
+Government of Canada ATO requirements have been met. An organization may use
+this evidence as part of its own assessment and authorization process; the
+organization remains responsible for that decision and its supporting evidence.
+
+The dashboard terminology does not change commissioning commands, API fields,
+serialized evidence, or verification rules. Commissioning remains the name of
+the setup process, and witness authorization remains a separate approval.
+
 ## Public home page
 
 The **Post-quantum capabilities** section distinguishes PQ event verification from
@@ -8,7 +36,7 @@ verification to be enabled. Issuance additionally requires a loaded signing key,
 automatic witnessing, current authorization, and a matching signed policy.
 Clock and other issuance safeguards still apply.
 
-For the loaded witness key, the page displays its ML-DSA algorithm, event signing
+For the loaded PQ witness key, the page displays its algorithm, event signing
 profile, public-key size, and SHA-256 fingerprint of the raw public-key bytes.
 An expandable section contains the full hexadecimal public key. Only public
 material is displayed, never the secret key or key-file contents. This key signs
@@ -17,7 +45,7 @@ authorization evidence link to check the policy binding rather than treating the
 displayed key or fingerprint alone as proof of authority.
 
 When retained commissioning evidence verifies, the browser home page shows
-**Commissioned relay**, the authorizing operator's npub, and a link to
+**Operator authorization**, **Operator relationship verified**, the authorizing operator's npub, and a link to
 `/v1/service-identity`. This describes the signed service/operator relationship,
 not real-world identity certification or separate permission to issue witness receipts.
 

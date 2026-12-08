@@ -33,7 +33,10 @@ The outer event ID and signature must verify. The exact tag array, in order, is:
 No duplicate, extra, or role-marker tag elements are permitted in version 1.
 The earlier design's fourth-position `observed-event` and `observed-author`
 markers are dropped; purpose comes from the receipt schema. Subject kinds are
-1415 and 1416 only. Both event IDs and signatures must be verified independently.
+1415 and 1416 by default. The current implementation also permits explicitly
+configured and operator-authorized kinds in 0..65535 except receipt kind 1418.
+Older verifiers may reject this extended scope; existing receipts are unchanged.
+Both event IDs and signatures must be verified independently.
 
 ## Content
 

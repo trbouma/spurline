@@ -70,13 +70,13 @@ def build_parser() -> argparse.ArgumentParser:
     duration = witness_request.add_mutually_exclusive_group(required=True)
     duration.add_argument("--valid-for", type=int, help="Authorization duration in seconds, at most one year.")
     duration.add_argument("--until-revoked", action="store_true", help="Explicitly request authorization without automatic expiry.")
-    witness_request.add_argument("--kind", type=int, action="append", choices=[1415, 1416], help="Repeat to select subject kinds; default: both.")
+    witness_request.add_argument("--kind", type=int, action="append", help="Repeat to select subject kinds (0..65535 except 1418); default: SPURLINE_WITNESS_KINDS.")
     renewal = witness_actions.add_parser("renew", help="Request a signed renewal referencing the lifecycle head.")
     renewal.add_argument("--policy", type=Path, required=True)
     duration = renewal.add_mutually_exclusive_group(required=True)
     duration.add_argument("--valid-for", type=int)
     duration.add_argument("--until-revoked", action="store_true")
-    renewal.add_argument("--kind", type=int, action="append", choices=[1415, 1416])
+    renewal.add_argument("--kind", type=int, action="append", help="Repeat to select subject kinds; default: SPURLINE_WITNESS_KINDS.")
     authorize = witness_actions.add_parser("authorize", help="Import the commissioned operator's signed authorization.")
     authorize.add_argument("--file", type=Path)
     revoke_request = witness_actions.add_parser("revocation-request", help="Prepare an unsigned operator revocation template.")
@@ -121,7 +121,7 @@ def read_signed_event(path):
 def witness_command(args, settings):
     witness = WitnessAuthorization(settings)
     if args.witness_action in ("request", "renew"):
-        return witness.request(args.policy, valid_for=args.valid_for, kinds=args.kind or [1415, 1416],
+        return witness.request(args.policy, valid_for=args.valid_for, kinds=args.kind or list(settings.witness_kinds),
                                renew=args.witness_action == "renew", until_revoked=args.until_revoked)
     if args.witness_action == "authorize":
         return witness.authorize(read_signed_event(args.file))

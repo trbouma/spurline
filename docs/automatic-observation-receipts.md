@@ -234,7 +234,8 @@ validate and witness it at the current time, marked `backfill`. An existing
 durable receipt job keeps its earlier recorded observation on retry.
 
 Exclude the receipt kind from automatic witnessing and reject configurations
-that include it. The initial allowlist is only 1415 and 1416. This prevents
+that include it. The default allowlist is 1415 and 1416; the current implementation
+permits other explicitly configured and operator-authorized subject kinds. This prevents
 receipts from recursively producing receipts, including across witnessing relays.
 
 Bound subject size, validation work, per-client intake, queue depth, retries,
@@ -265,8 +266,8 @@ winning notice branch or manufacture authority for a transition.
 
 ## Acceptance tests before deployment
 
-- Eligible 1415 and 1416 events produce discoverable signed receipts; other kinds
-  and receipts themselves do not.
+- Eligible configured and authorized events produce discoverable signed receipts;
+  unselected or unauthorized kinds and receipts themselves do not.
 - Invalid IDs and signatures never receive receipts, including in relaxed relay
   mode. A later signature for previously timestamped unsigned contents does not
   match the signed-subject commitment.

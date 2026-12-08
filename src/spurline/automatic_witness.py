@@ -86,6 +86,10 @@ class AutomaticWitness:
             self.pq_backend = load_backend(settings.pq_liboqs_path)
         self.pq_key = (load_witness_key(settings.pq_witness_key_file, self.pq_backend)
                        if settings.pq_witness_key_file else None)
+        self.signing_algorithm = self.pq_key.algorithm if self.pq_key else 'schnorr'
+        requested = 'schnorr' if settings.witness_algorithm == 'classical' else settings.witness_algorithm
+        if requested != 'auto' and requested != self.signing_algorithm:
+            raise ValueError('SPURLINE_WITNESS_ALGORITHM does not match the loaded witness signing key')
 
     def _view(self, db):
         service = self.authority.service
@@ -119,7 +123,7 @@ class AutomaticWitness:
         return markers == expected and (mode == 'bounded' or self.settings.witness_max_delay_seconds <= 60)
 
     def accept(self, event):
-        if event.kind not in (1415, 1416):
+        if event.kind == WITNESS_KIND or event.kind not in self.settings.witness_kinds:
             return self.store.save(event)
         # Independent verification even when ordinary relay checks are disabled.
         try:
@@ -140,6 +144,7 @@ class AutomaticWitness:
                 return self.store.save(event)
             job = dict(subject=event.to_dict(), signed_event_digest=digest,
                        receipt_version=self.settings.witness_receipt_version,
+                       receipt_algorithm=self.signing_algorithm,
                        observed_at_ms=now, clock_uncertainty_ms=uncertainty,
                        authorization_event_id=view['authorization_event_id'],
                        witness_policy_digest=view['policy_sha256'],
@@ -159,6 +164,10 @@ class AutomaticWitness:
                 view = self._view(db)
                 now, uncertainty = self.clock.sample()
                 if (not view['witnessing_permitted']
+                        or job['subject']['kind'] == WITNESS_KIND
+                        or job['subject']['kind'] not in self.settings.witness_kinds
+                        or job['subject']['kind'] not in view.get('subject_kinds', [])
+                        or job.get('receipt_algorithm', self.signing_algorithm) != self.signing_algorithm
                         or not self._policy_allows_mode(view)
                         or job.get('receipt_version', 1) != self.settings.witness_receipt_version
                         or view['authorization_event_id'] != job['authorization_event_id']

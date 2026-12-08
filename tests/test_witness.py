@@ -111,7 +111,7 @@ def test_expired_request_and_stale_request(configured, monkeypatch):
         witness.authorize(event)
 
 
-@pytest.mark.parametrize("duration,kinds", [(0, [1415]), (31536001, [1415]), (True, [1415]), (3600, [1]), (3600, [])])
+@pytest.mark.parametrize("duration,kinds", [(0, [1415]), (31536001, [1415]), (True, [1415]), (3600, [1418]), (3600, [])])
 def test_invalid_request_parameters(configured, duration, kinds):
     settings, policy = configured
     with pytest.raises(CommissioningError):

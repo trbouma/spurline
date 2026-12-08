@@ -200,11 +200,12 @@ def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
 
 @pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
 @pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
-def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
+def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, subject_kind=1415):
     path = tmp_path / 'witness.json'
     generate_witness_key(path, backend, algorithm=algorithm)
     key = load_witness_key(path, backend)
     settings = replace(settings_for(tmp_path), witness_enabled=True, witness_clock_mode=mode,
+                       witness_kinds=(subject_kind,), witness_algorithm=algorithm,
                        witness_clock_file=tmp_path / 'clock.json', pq_enabled=True,
                        pq_liboqs_path=Path('/test'), pq_witness_key_file=path)
     complete_service(settings)
@@ -214,15 +215,15 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
         text += f'Spurline-Clock-Profile: {mode}-v1\n'
     policy.write_text(text)
     authority = WitnessAuthorization(settings)
-    authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[1415, 1416])))
+    authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[subject_kind])))
     store = EventStore(settings.database_path)
     worker = AutomaticWitness(settings, store, pq_backend=backend)
     worker.clock.sample = lambda: (int(time.time() * 1000) + 3000, 10 if mode == 'bounded' else None)
     try:
         for is_pq in (False, True):
-            classical = Event(kind=1415, content='classical', created_at=int(time.time()) - 10)
+            classical = Event(kind=subject_kind, content='classical', created_at=int(time.time()) - 10)
             classical.sign(Keys())
-            subject = pq_event(key, backend) if is_pq else classical.data()
+            subject = pq_event(key, backend, kind=subject_kind) if is_pq else classical.data()
             event = validate_event(subject, pq_backend=backend)
             digest = signed_event_digest(subject, pq_backend=backend)
             assert worker.accept(event)
@@ -246,7 +247,7 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
                 verify_receipt(forged, subject, pq_backend=backend)
         monkeypatch.setattr('spurline.main.load_backend', lambda path: backend)
         monkeypatch.setattr('spurline.automatic_witness.WitnessClock.sample', lambda self: worker.clock.sample())
-        live = pq_event(key, backend, content='live-receipt')
+        live = pq_event(key, backend, content='live-receipt', kind=subject_kind)
         with TestClient(create_app(settings)) as client:
             with client.websocket_connect('/') as ws:
                 ws.send_json(['REQ', 'receipt', {'kinds': [1418], '#e': [live['id']]}])
@@ -256,7 +257,7 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
                 response = ws.receive_json()
                 assert response[:2] == ['EVENT', 'receipt']
                 assert verify_receipt(response[2], live, pq_backend=backend)['schema_version'] == 4
-        pending = pq_event(key, backend, content='pending-rotation')
+        pending = pq_event(key, backend, content='pending-rotation', kind=subject_kind)
         worker.accept(validate_event(pending, pq_backend=backend))
         other_path = tmp_path / 'replacement.json'
         generate_witness_key(other_path, backend)
@@ -264,12 +265,12 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch):
         digest = signed_event_digest(pending, pq_backend=backend)
         worker.issue(digest)
         assert worker.status(digest)['state'] == 'unavailable'
-        unapproved = pq_event(key, backend, content='unapproved-key')
+        unapproved = pq_event(key, backend, content='unapproved-key', kind=subject_kind)
         worker.accept(validate_event(unapproved, pq_backend=backend))
         assert worker.status(signed_event_digest(unapproved, pq_backend=backend))['state'] == 'not-observed'
         worker.pq_key = key
         authority.control('suspend', 'test')
-        blocked = pq_event(key, backend, content='suspended')
+        blocked = pq_event(key, backend, content='suspended', kind=subject_kind)
         worker.accept(validate_event(blocked, pq_backend=backend))
         assert worker.status(signed_event_digest(blocked, pq_backend=backend))['state'] == 'not-observed'
     finally:

@@ -230,7 +230,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
 
     @app.get("/", response_model=None)
     async def root(request: Request):
-        info = await asyncio.to_thread(relay_info, configured)
+        info = await asyncio.to_thread(relay_info, configured,
+            witness_algorithm=relay.witness.signing_algorithm if relay.witness else None)
         if "text/html" in request.headers.get("accept", "").lower():
             identity = info["service_identity"]
             witness_status = await asyncio.to_thread(WitnessAuthorization(configured).show)
@@ -260,6 +261,9 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                     pq_verification_enabled=bool(relay.pq_backend and configured.verify_signatures),
                     pq_public_key=pq_key.public_key if pq_key else None,
                     pq_algorithm=pq_key.algorithm if pq_key else None,
+                    witness_kinds=configured.witness_kinds,
+                    configured_witness_algorithm=configured.witness_algorithm,
+                    witness_algorithm=relay.witness.signing_algorithm if relay.witness else None,
                 )
             )
         return info
@@ -278,7 +282,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
 
     @app.get("/info")
     async def info():
-        return await asyncio.to_thread(relay_info, configured)
+        return await asyncio.to_thread(relay_info, configured,
+            witness_algorithm=relay.witness.signing_algorithm if relay.witness else None)
 
     @app.get("/v1/service-identity")
     async def service_identity():
@@ -301,7 +306,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
 
     @app.get("/.well-known/nostr.json")
     async def well_known_info():
-        return await asyncio.to_thread(relay_info, configured)
+        return await asyncio.to_thread(relay_info, configured,
+            witness_algorithm=relay.witness.signing_algorithm if relay.witness else None)
 
     @app.websocket("/")
     async def nostr_relay(websocket: WebSocket):
@@ -318,7 +324,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     return app
 
 
-def relay_info(settings: Settings, *, status: dict[str, Any] | None = None) -> dict[str, Any]:
+def relay_info(settings: Settings, *, status: dict[str, Any] | None = None,
+               witness_algorithm: str | None = None) -> dict[str, Any]:
     if status is None:
         status = ServiceCommissioning(settings).show()
     witness = WitnessAuthorization(settings).show()
@@ -333,6 +340,12 @@ def relay_info(settings: Settings, *, status: dict[str, Any] | None = None) -> d
                          "nonstandard_extension": True,
                          "witness_signing": bool(settings.pq_witness_key_file)},
         "automatic_witness": {"configured": settings.witness_enabled,
+                              "configured_algorithm": settings.witness_algorithm,
+                              "signing_algorithm": witness_algorithm,
+                              "configured_subject_kinds": list(settings.witness_kinds),
+                              "authorized_subject_kinds": witness.get('subject_kinds', []),
+                              "eligible_subject_kinds": sorted(set(settings.witness_kinds).intersection(witness.get('subject_kinds', [])))
+                                  if settings.witness_enabled and witness.get('witnessing_permitted') else [],
                               "clock_mode": settings.witness_clock_mode,
                               "receipt_version": settings.witness_receipt_version,
                               "publication": "local", "receipt_kind": 1418,

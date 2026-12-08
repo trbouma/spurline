@@ -15,13 +15,13 @@ from .commissioning import (
     _content, _require_tag, _valid_event, canonical_json,
 )
 from .service import ServiceCommissioning
+from .config import is_witness_kind
 
 REQUEST_SCHEMA = "org.spurline.witness-authorization-request"
 AUTHORIZATION_SCHEMA = "org.spurline.witness-authorization"
 ROLE = "observation-witness"
 MAX_POLICY_BYTES = 256 * 1024
 MAX_VALIDITY_SECONDS = 365 * 24 * 60 * 60
-SUPPORTED_KINDS = {1415, 1416}
 
 
 def _witness_content(event, schema):
@@ -67,9 +67,9 @@ def _verify_request(data, commissioning, settings, policy, *, now, current):
         raise CommissioningError("witness request has expired")
     kinds = content.get("subject_kinds")
     if (not isinstance(kinds, list) or not kinds
-            or any(type(kind) is not int or kind not in SUPPORTED_KINDS for kind in kinds)
+            or any(not is_witness_kind(kind) for kind in kinds)
             or kinds != sorted(set(kinds))):
-        raise CommissioningError("witness kinds must be a sorted subset of 1415 and 1416")
+        raise CommissioningError("witness kinds must be sorted unique integers 0..65535, excluding receipt kind 1418")
     nonce = content.get("nonce")
     if (not isinstance(nonce, str) or len(nonce) != 64
             or any(ch not in "0123456789abcdef" for ch in nonce)):
@@ -338,6 +338,8 @@ class WitnessAuthorization:
                 "local_controls": controls}
 
     def request(self, policy_path: Path, *, valid_for: int | None = None, kinds: list[int], renew=False, until_revoked=False):
+        if not kinds or any(not is_witness_kind(kind) for kind in kinds):
+            raise CommissioningError('invalid witness kinds; use 0..65535 excluding 1418')
         if type(until_revoked) is not bool or (until_revoked and valid_for is not None):
             raise CommissioningError('choose either valid-for or until-revoked')
         if not until_revoked:

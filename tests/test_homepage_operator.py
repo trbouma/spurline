@@ -38,7 +38,11 @@ def test_homepage_commissioned_operator_and_signed_profile(tmp_path):
         response = client.get('/', headers={'accept': 'text/html'})
         assert response.status_code == 200
         html = response.text
-        assert 'Commissioned relay' in html
+        assert 'Operator relationship verified' in html
+        assert 'Operator authorization</h2>' in html
+        assert 'View operator authorization evidence' in html
+        assert 'acceptance of residual risk' in html
+        assert 'Commissioned relay' not in html
         assert OPERATOR_KEYS.public_key_bech32() in html
         assert 'Operator &lt;name&gt;' in html
         assert '&lt;script&gt;' in html and '<script>alert(1)' not in html
@@ -54,7 +58,8 @@ def test_uncommissioned_does_not_claim_operator_authorization(tmp_path):
     save_profile(settings, {'name': 'Uncommissioned profile name'})
     with TestClient(create_app(settings)) as client:
         html = client.get('/', headers={'accept': 'text/html'}).text
-        assert 'Commissioned relay' not in html
+        assert 'Operator relationship verified' not in html
+        assert 'Operator authorization</h2>' not in html
         assert 'Uncommissioned profile name' not in html
         assert 'Authorization</dt><dd>Not authorized' in html
         assert 'PQ event verification</dt><dd>Disabled' in html
@@ -69,7 +74,7 @@ def test_missing_and_invalid_profiles_leave_commissioning_visible(tmp_path):
     save_profile(settings, {'name': 'Forged'}, invalid=True)
     with TestClient(create_app(settings)) as client:
         html = client.get('/', headers={'accept': 'text/html'}).text
-        assert 'Commissioned relay' in html and 'Forged' not in html
+        assert 'Operator relationship verified' in html and 'Forged' not in html
         assert 'No public profile' in html
 
 

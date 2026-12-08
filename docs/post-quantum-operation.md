@@ -163,7 +163,9 @@ export SPURLINE_PQ_WITNESS_KEY_FILE=/absolute/path/to/witness-pq.json
 ```
 
 Keep the existing service secret and clock configuration. The witness now issues
-v4 receipts for eligible classical AND PQ OpenETR subjects (kinds 1415 and 1416).
+v4 receipts for eligible classical AND PQ subjects (default kinds 1415 and 1416).
+Choose the receipt algorithm and subject kinds using the
+[witness configuration settings](automatic-witness-operation.md#receipt-algorithm-and-subject-kinds).
 Without a configured PQ witness key, ordinary classical witnessing continues;
 PQ records are stored but do not receive classical v1-v3 receipts.
 

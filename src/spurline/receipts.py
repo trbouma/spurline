@@ -12,6 +12,7 @@ from .commissioning import CommissioningError, canonical_json
 from .events import validate_event
 from .pq import CLASSICAL_PROFILE, event_profile, policy_allows_key
 from stroma.event_algorithms import select_algorithm
+from .config import is_witness_kind
 
 WITNESS_KIND = 1418  # Experimental local allocation, not a registered NIP.
 RECEIPT_SCHEMA = "org.spurline.observation-receipt"
@@ -51,7 +52,7 @@ def verify_receipt(receipt, subject, *, pq_backend=None):
     digest = signed_event_digest(subject, pq_backend=pq_backend)
     if not isinstance(receipt["kind"], int) or isinstance(receipt["kind"], bool) or receipt["kind"] != WITNESS_KIND:
         raise CommissioningError("unsupported receipt kind")
-    if not isinstance(subject["kind"], int) or isinstance(subject["kind"], bool) or subject["kind"] not in (1415, 1416):
+    if not is_witness_kind(subject["kind"]):
         raise CommissioningError("unsupported receipt subject kind")
     try:
         body = json.loads(receipt["content"])

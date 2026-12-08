@@ -1,7 +1,8 @@
 # Operating Automatic Witnessing
 
 Spurline can issue experimental kind 1418 observation receipts for independently
-verified kind 1415 and 1416 events. This is opt-in and currently SQLite-only.
+verified events of configured, operator-authorized kinds. The default subject
+kinds remain 1415 and 1416. This is opt-in and currently SQLite-only.
 Receipts are published to the local relay and its live subscribers. External
 receipt fan-out and historical backfill are not implemented.
 
@@ -37,6 +38,80 @@ read-only at `/run/spurline-clock` using a Compose override. Mount the directory
 not an individual file: the monitor must replace the file atomically. The monitor
 must measure the same host clock used by Spurline. Keep one application worker
 per instance; multi-process live subscription delivery is not supported.
+
+## Receipt algorithm and subject kinds
+
+These settings are passed through Docker Compose and take effect after restart:
+
+```dotenv
+SPURLINE_WITNESS_ALGORITHM=ML-DSA-44
+SPURLINE_WITNESS_KINDS=1415,1416
+```
+
+`SPURLINE_WITNESS_ALGORITHM` accepts:
+
+| Value | Signing key |
+| --- | --- |
+| `auto` (default) | Use the loaded PQ witness key when configured; otherwise the classical service key. Preserves existing deployments. |
+| `classical` or `schnorr` | BIP-340 with `SPURLINE_SERVICE_NSEC`; unset `SPURLINE_PQ_WITNESS_KEY_FILE`. |
+| `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` | Matching PQ witness key file and enabled native backend. |
+| Exact SLH-DSA name, e.g. `SLH-DSA-SHA2-128f` | Matching PQ witness key file and enabled native backend. |
+
+Family names such as `ML-DSA` are insufficient: select a parameter set. An
+explicit algorithm that disagrees with the key file fails startup. There is no
+fallback or key generation on startup. The loaded algorithm appears on the
+homepage and in `/info` as `automatic_witness.signing_algorithm`; the configured
+value is exposed separately. Classical/PQ receipt versions and clock safeguards
+remain unchanged. Existing classical receipt profiles cover classical subjects
+only; use a PQ signer to witness PQ subjects. This change does not introduce a
+new classical-signature/PQ-subject receipt profile.
+
+For PQ signing, keep `SPURLINE_PQ_ENABLED=true`, a compatible liboqs build, and
+`SPURLINE_PQ_WITNESS_KEY_FILE` pointing to the matching persistent key. Changing
+the algorithm does not convert that key. Generate a new key and renew the signed
+policy authorization to bind its algorithm and public key before expecting
+receipts. To switch back to classical signing, remove PQ receipt markers from a
+new policy and obtain operator approval; the old PQ-specific grant cannot be
+silently reused for classical receipts. See [PQ operation](post-quantum-operation.md).
+
+`SPURLINE_WITNESS_KINDS` is a nonempty comma-separated list of integers in
+0..65535. Whitespace and duplicate entries are normalized. Kind **1418** is
+always prohibited to prevent witness-receipt loops. There is no wildcard.
+The scope is the intersection of the local list and the signed authorization;
+expanding the environment setting never grants additional authority.
+
+For example, to include kind 1417:
+
+```dotenv
+SPURLINE_WITNESS_KINDS=1415,1416,1417
+```
+
+Request a renewal with the desired scope, then follow the existing offline
+operator-signing and import process:
+
+```sh
+docker compose exec -T spurline spurline service witness renew \
+  --policy /data/witness-policy-pq.txt --until-revoked \
+  --kind 1415 --kind 1416 --kind 1417 > witness-renewal-request.json
+```
+
+Both `request` and `renew` accept repeated `--kind`; when omitted they use the
+configured list. Review the complete requested list before signing: renewal
+does not implicitly union it with the old grant. Review policy prose as well;
+it must describe the intended scope. See [witness lifecycle](witness-lifecycle.md).
+
+The homepage and `/info` distinguish configured, authorized, and eligible kinds.
+Eligibility is not a promise of issuance: clock, policy, subject signature type,
+queue and other safeguards still apply. Scope and signing configuration are
+checked again before issuing queued work. Removing a kind makes its pending
+jobs unavailable. Already issued receipts are retained and are not rewritten.
+Unselected or unauthorized events can still be stored as ordinary relay events.
+
+This broadens experimental witness scope without changing existing serialized
+receipts or grants. Older verifiers restricted to 1415/1416 will reject receipts
+for new kinds and must be updated explicitly. Witnessing another kind proves
+observation and signature validation, not application-specific validity, truth,
+or permission to perform the action described by that event.
 
 ## Bounded clock monitor contract
 

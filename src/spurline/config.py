@@ -5,8 +5,22 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .identity import fips_ipv6_address, service_npub
+from stroma.event_algorithms import ALGORITHMS
 
 SERVICE_MANAGEMENT_MODES = {"independent", "mainstay-managed"}
+
+
+def is_witness_kind(kind):
+    # Receipts must never trigger further receipts.
+    return type(kind) is int and 0 <= kind <= 65535 and kind != 1418
+
+
+def _witness_kinds(value):
+    try:
+        kinds = tuple(int(part.strip()) for part in value.split(','))
+    except ValueError:
+        raise ValueError('SPURLINE_WITNESS_KINDS must be comma-separated integers') from None
+    return tuple(sorted(set(kinds)))
 
 
 @dataclass(frozen=True)
@@ -19,6 +33,8 @@ class Settings:
     service_nsec: str | None = None
     service_management: str = "independent"
     witness_enabled: bool = False
+    witness_algorithm: str = "auto"
+    witness_kinds: tuple[int, ...] = (1415, 1416)
     witness_clock_file: Path | None = None
     witness_clock_mode: str = "bounded"
     witness_queue_limit: int = 1000
@@ -30,6 +46,16 @@ class Settings:
     verification_concurrency: int = 4
 
     def __post_init__(self) -> None:
+        if self.witness_algorithm not in {'auto', 'classical', *ALGORITHMS}:
+            raise ValueError('SPURLINE_WITNESS_ALGORITHM must be auto, classical, schnorr, or an exact PQ algorithm name')
+        if (not isinstance(self.witness_kinds, tuple) or not self.witness_kinds
+                or any(not is_witness_kind(kind) for kind in self.witness_kinds)
+                or len(set(self.witness_kinds)) != len(self.witness_kinds)):
+            raise ValueError('witness kinds must be unique integers 0..65535, excluding receipt kind 1418')
+        if self.witness_algorithm in {'classical', 'schnorr'} and self.pq_witness_key_file:
+            raise ValueError('classical witnessing requires SPURLINE_PQ_WITNESS_KEY_FILE to be unset')
+        if self.witness_algorithm not in {'auto', 'classical', 'schnorr'} and not self.pq_witness_key_file:
+            raise ValueError('explicit PQ witnessing requires SPURLINE_PQ_WITNESS_KEY_FILE')
         if self.pq_enabled and (not self.verify_signatures or not self.pq_liboqs_path):
             raise ValueError("PQ requires signature verification and SPURLINE_PQ_LIBOQS_PATH")
         if self.pq_witness_key_file and (not self.pq_enabled or not self.witness_enabled):
@@ -68,6 +94,8 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
+            witness_algorithm=os.getenv('SPURLINE_WITNESS_ALGORITHM') or 'auto',
+            witness_kinds=_witness_kinds(os.getenv('SPURLINE_WITNESS_KINDS', '1415,1416')),
             pq_enabled=_env_bool("SPURLINE_PQ_ENABLED", default=False),
             pq_liboqs_path=Path(os.environ["SPURLINE_PQ_LIBOQS_PATH"]) if os.getenv("SPURLINE_PQ_LIBOQS_PATH") else None,
             pq_witness_key_file=Path(os.environ["SPURLINE_PQ_WITNESS_KEY_FILE"]) if os.getenv("SPURLINE_PQ_WITNESS_KEY_FILE") else None,

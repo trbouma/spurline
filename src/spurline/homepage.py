@@ -85,18 +85,21 @@ def render_operator(npub, profile):
     link = f'<a href="{website}" rel="noopener noreferrer">Website</a>' if website else ''
     note = 'Self-published Nostr profile, stored on this relay.' if profile else 'No public profile is stored on this relay.'
     return f'''<section class="operator" aria-labelledby="operator-heading">
-      <p class="online">Commissioned relay</p>
-      <h2 id="operator-heading">Authorized by an operator</h2>
+      <p class="online">Operator relationship verified</p>
+      <h2 id="operator-heading">Operator authorization</h2>
       <div class="operator-person">{avatar}<div><h3>{name}</h3>
       <a href="nostr:{escape(npub)}"><code>{escape(npub)}</code></a>
       <p class="operator-about">{about}</p>{link}</div></div>
-      <p class="operator-note">{note} Commissioning verifies the signed service/operator relationship,
-      not the operator's real-world identity or witness authorization.</p>
-      <a href="v1/service-identity">View commissioning evidence</a>
+      <p class="operator-note">{note} Commissioning establishes the signed service/operator relationship,
+      not the operator's real-world identity or separate witness permission. This evidence does not
+      establish a formal security assessment, acceptance of residual risk, or Government of Canada
+      authority to operate.</p>
+      <a href="v1/service-identity">View operator authorization evidence</a>
     </section>'''
 
 
-def render_witness(status, *, enabled=False, pq_enabled=False, policy_matches=False):
+def render_witness(status, *, enabled=False, pq_enabled=False, policy_matches=False,
+                   configured_kinds=None, signing_algorithm=None, configured_algorithm='auto'):
     status = status or {}
     state = status.get('state', 'not-authorized')
     permitted = state == 'authorized' and status.get('witnessing_permitted') is True
@@ -116,15 +119,35 @@ def render_witness(status, *, enabled=False, pq_enabled=False, policy_matches=Fa
     pq = 'Disabled'
     if pq_enabled:
         pq = 'Enabled' if enabled and permitted and policy_matches else 'Configured; not issuing'
+    policy = status.get('evidence', {}).get('policy', '')
+    profiles = [line.removeprefix('Spurline-Receipt-Profile:').strip()
+                for line in policy.splitlines() if line.startswith('Spurline-Receipt-Profile:')]
+    authorized_profile = (profiles[0] if len(profiles) == 1 else
+                          'Classical (Schnorr)' if policy and not profiles else 'Not confirmed')
     rows = [('Authorization', label), ('Grant duration', duration),
+            ('Authorized signing profile', authorized_profile),
             ('Automatic witnessing', 'Enabled' if enabled else 'Disabled'),
             ('PQ witnessing', pq),
             ('Policy and signing key', 'Match' if policy_matches else 'Not confirmed'),
-            ('Subject kinds', ', '.join(str(k) for k in status.get('subject_kinds', [])) or 'None'),
+            ('Authorized subject kinds', ', '.join(str(k) for k in status.get('subject_kinds', [])) or 'None'),
             ('Witness receipt kind', '1418 (experimental)')]
+    if configured_kinds is not None:
+        selected = set(configured_kinds)
+        authorized = set(status.get('subject_kinds', []))
+        eligible = sorted(selected & authorized) if permitted and enabled and policy_matches and signing_algorithm else []
+        rows.extend([('Configured subject kinds', ', '.join(map(str, configured_kinds))),
+                     ('Configured algorithm', configured_algorithm),
+                     ('Loaded signing algorithm', signing_algorithm or 'Not loaded'),
+                     ('Authorized but not selected', ', '.join(map(str, sorted(authorized - selected))) or 'None'),
+                     ('Selected but not authorized', ', '.join(map(str, sorted(selected - authorized))) or 'None'),
+                     ('Effective subject kinds', ', '.join(map(str, eligible)) or 'None'),
+                     ('Issuance configuration', 'Ready; per-event safeguards apply' if eligible else 'Not ready')])
     details = ''.join(f'<div class="row"><dt>{escape(name)}</dt><dd>{escape(value)}</dd></div>' for name, value in rows)
     return f'''<section class="operator" aria-labelledby="witness-heading">
       <h2 id="witness-heading">Witness authorization</h2><dl>{details}</dl>
+      <p class="operator-note">Operator authorization sets the permitted scope. Local configuration
+      selects what this relay uses within that scope. Effective kinds require both, a loaded signer,
+      and a matching policy. The configured algorithm selects the signer; auto follows the loaded key.</p>
       <p class="operator-note">Receipts report observation, not approval of a record's contents.
       Clock and issuance safeguards still apply; this status does not guarantee a receipt for every event.</p>
       <a href="v1/witness-authorization">View witness authorization evidence</a></section>'''
@@ -149,6 +172,9 @@ def render_homepage(
     pq_verification_enabled: bool = False,
     pq_public_key: str | None = None,
     pq_algorithm: str | None = None,
+    witness_kinds: tuple[int, ...] | None = None,
+    witness_algorithm: str | None = None,
+    configured_witness_algorithm: str = 'auto',
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -167,7 +193,9 @@ def render_homepage(
 
     operator = render_operator(operator_npub, profile) if service_state == 'commissioned' and operator_npub else ''
     witness = render_witness(witness_status, enabled=witness_enabled,
-                             pq_enabled=pq_witness_enabled, policy_matches=witness_policy_matches)
+                             pq_enabled=pq_witness_enabled, policy_matches=witness_policy_matches,
+                             configured_kinds=witness_kinds, signing_algorithm=witness_algorithm,
+                             configured_algorithm=configured_witness_algorithm)
     status = witness_status or {}
     pq = render_pq(verification_enabled=pq_verification_enabled,
                    public_key=pq_public_key, algorithm=pq_algorithm,
