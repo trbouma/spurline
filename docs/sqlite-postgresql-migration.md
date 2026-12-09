@@ -189,3 +189,59 @@ verification; they do not resume at the last logged record count.
 If failure persists, inspect PostgreSQL logs to distinguish lock-table exhaustion
 from other memory errors. The CLI now reports shared-memory exhaustion explicitly
 without printing SQL statements, event contents, or connection credentials.
+
+## Import throughput and progress
+
+The offline importer uses PostgreSQL COPY and set-based dictionary lookups rather
+than calling the live publication path for every record. It batches at most 200
+events or 8 MiB of source JSON; one oversized event is processed alone. These are
+batch limits, not a total process-memory limit. Full profile/key and tag-value
+comparisons remain collision-safe. The signed JSON bytes go directly into the
+logged event table without an additional rewrite.
+
+Small unlogged staging tables live in the destination schema and are dropped in
+the same transaction. They do not require database TEMP privileges. Final tables
+remain logged. Every batch requires exclusive locks on all event-store tables;
+there are no intermediate commits, and failures still roll back the entire import.
+Normal relay publication is unchanged.
+
+Comparison fetches metadata and tag indexes in bounded batches, while still
+verifying every event and comparing its exact signed body. Replacement, deletion,
+visibility, witness jobs and sampled filters are checked before commit. Import
+and comparison scan SQLite in physical row order to reduce random reads. Filter
+samples therefore follow that order; the fingerprint retains its original ID
+order and framing, so existing snapshot manifests remain compatible.
+
+The integrity scan reports elapsed-time heartbeats, not a percentage. Import
+progress reports average events/second; the JSON report includes phase timings.
+Large snapshots, signatures, indexes, storage speed and final comparison can still
+make migration lengthy. Progress marked `uncommitted` is not a resumable checkpoint.
+
+For reproducible local measurements, use a disposable PostgreSQL cluster:
+
+```sh
+SPURLINE_TEST_POSTGRES_URL=postgresql://127.0.0.1:55439/postgres \
+  poetry run python scripts/benchmark_migration.py --events 20000
+```
+
+The script creates synthetic signed events and a temporary schema, then removes
+them. It refuses non-local database hosts. Use `--baseline-ref FULL_COMMIT_SHA`
+to compare a trusted local revision of the importer without changing the checkout.
+Timings exclude fixture creation and include import, comparison and commit; they
+are not a prediction for the deployed database.
+
+A local PostgreSQL 14 measurement on December 9, 2026 used 20,000 synthetic
+events with 4 KiB content, 16 authors and six unique tag values per event. The
+previous importer (`3c84a1a32310aef441fb642aecf79df78f3e44d6`) completed in
+147.55 seconds; the batched importer completed in 19.50 seconds, about 7.6 times
+faster. Both returned `matched`. SQL execute calls fell from 684,539 to 1,680,
+plus 700 COPY operations. This is a development benchmark, not a production
+capacity or completion-time guarantee.
+
+An already-running import continues using its loaded code; it cannot be upgraded
+in place. To deliberately restart with the updated installation/image, stop only
+the one-off importer and wait for it to exit before retrying. Uncommitted work
+rolls back. Keep the prepared snapshot and do not restart the relay or reset the
+database. If commit completed just before cancellation, the matching manifest and
+comparison make the retry an `already-imported` check instead. Integrity checking
+and fingerprinting run again; the retry cannot resume from a progress counter.

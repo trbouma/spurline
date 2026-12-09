@@ -9,6 +9,8 @@ import sqlite3
 import sys
 import time
 from contextlib import contextmanager, closing
+from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 from .events import validate_event
@@ -16,6 +18,7 @@ from .filters import normalize_filters
 from .namespaces import author_reference, normalized_tag, parse_author_reference
 from .replacement import replacement_key
 from .postgres import PostgreSQLEventStore
+from .import_batches import ImportWriter, TABLES, batches
 from .receipts import signed_event_digest, verify_receipt
 from .store import EventStore
 from stroma.event_algorithms import select_algorithm
@@ -25,8 +28,6 @@ class MigrationError(ValueError):
     pass
 
 
-TABLES = ('sp_events', 'sp_authors', 'sp_values', 'sp_tags', 'sp_p_refs',
-          'sp_replacements', 'sp_deletions', 'sp_witness_jobs')
 MANIFEST = '''CREATE TABLE IF NOT EXISTS sp_import_manifest (
  singleton integer PRIMARY KEY CHECK(singleton=1), format_version integer NOT NULL,
  source_digest text NOT NULL, events bigint NOT NULL, jobs bigint NOT NULL)'''
@@ -77,15 +78,29 @@ def source_store(path):
     store = EventStore(Path(path), read_only=True)
     try:
         store.connection.execute('BEGIN')
+        started = last_report = time.monotonic()
+        progress('Checking SQLite snapshot integrity')
+        def checking():
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= 15:
+                progress(f'SQLite integrity check still running ({now - started:.0f}s elapsed)')
+                last_report = now
+            return 0
+        store.connection.set_progress_handler(checking, 100000)
         if store.connection.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
             raise MigrationError('SQLite integrity check failed')
+        store.connection.set_progress_handler(None, 0)
+        progress(f'SQLite integrity check passed ({time.monotonic() - started:.1f}s)')
         yield store
     finally:
         store.close()
 
 
 def events(source):
-    return source.connection.execute('SELECT * FROM events ORDER BY id')
+    # Physical order avoids random source-table reads via the event-ID index
+    # during the two full validation passes over a snapshot larger than RAM.
+    return source.connection.execute('SELECT * FROM events ORDER BY rowid')
 
 
 def jobs(source):
@@ -96,7 +111,9 @@ def fingerprint(source):
     checksum = hashlib.sha256(b'spurline-sqlite-import-v1\0')
     counts = {'events': 0, 'jobs': 0}
     for name, rows, columns in (
-        ('events', events(source), ('id', 'raw_json')),
+        # Keep the manifest's original ID ordering and bytes for compatibility,
+        # but do not decode redundant content/tag columns during fingerprinting.
+        ('events', source.connection.execute('SELECT id,raw_json FROM events ORDER BY id'), ('id', 'raw_json')),
         ('jobs', jobs(source), ('digest', 'inputs', 'state', 'receipt', 'broadcast')),
     ):
         for row in rows:
@@ -191,16 +208,13 @@ def check_query(source, target, db, query):
         raise MigrationError('Query comparison failed; filter SHA-256: ' + label)
 
 
-def check_event_indexes(event, target, db):
+def check_event_indexes(event, row, tags, references, author_lookup):
     identity = (select_algorithm(event.pubkey, event.tags), event.pubkey)
     key = replacement_key(event)
-    row = db.execute('''SELECT e.*, a.profile, a.key, v.value FROM sp_events e
-        JOIN sp_authors a ON a.id=e.author_id LEFT JOIN sp_values v ON v.id=e.discriminator
-        WHERE e.id=%s''', (bytes.fromhex(event.id),)).fetchone()
     expected = (identity, event.created_at, event.kind, key[3].encode() if key else None)
     actual = ((row['profile'], bytes(row['key']).hex()), row['created_at'], row['kind'],
               bytes(row['value']) if row['value'] is not None else None)
-    if actual != expected or target._author(db, *identity) != row['author_id']:
+    if actual != expected or author_lookup(*identity) != row['author_id']:
         raise MigrationError('Event metadata/index mismatch: ' + event.id)
     expected_tags, expected_refs = set(), set()
     for tag in event.tags:
@@ -212,22 +226,35 @@ def check_event_indexes(event, target, db):
         else:
             expected_tags.add((tag[0], normalized_tag(tag[0], tag[1])))
     actual_tags = set()
-    for tag in db.execute('''SELECT n.value AS name,v.value,n.digest AS nd,v.digest AS vd
-            FROM sp_tags t JOIN sp_values n ON n.id=t.name_id JOIN sp_values v ON v.id=t.value_id
-            WHERE t.event_id=%s''', (bytes.fromhex(event.id),)):
+    for tag in tags:
         name, value = bytes(tag['name']), bytes(tag['value'])
         if bytes(tag['nd']) != hashlib.sha256(name).digest() or bytes(tag['vd']) != hashlib.sha256(value).digest():
             raise MigrationError('Tag dictionary digest mismatch')
         actual_tags.add((name.decode(), value.decode()))
     actual_refs = set()
-    for ref in db.execute('''SELECT a.* FROM sp_p_refs p JOIN sp_authors a ON a.id=p.author_id
-            WHERE p.event_id=%s''', (bytes.fromhex(event.id),)):
+    for ref in references:
         identity = (ref['profile'], bytes(ref['key']).hex())
-        if target._author(db, *identity) != ref['id']:
+        if author_lookup(*identity) != ref['id']:
             raise MigrationError('Reference dictionary mismatch')
         actual_refs.add(identity)
     if actual_tags != expected_tags or actual_refs != expected_refs:
         raise MigrationError('Tag/reference index mismatch: ' + event.id)
+
+
+def comparison_rows(db, ids):
+    records = {bytes(r['id']).hex(): r for r in db.execute('''
+        SELECT e.*,a.profile,a.key,v.value FROM sp_events e
+        JOIN sp_authors a ON a.id=e.author_id LEFT JOIN sp_values v ON v.id=e.discriminator
+        WHERE e.id=ANY(%s)''', (ids,))}
+    tags, refs = defaultdict(list), defaultdict(list)
+    for row in db.execute('''SELECT t.event_id,n.value AS name,v.value,n.digest AS nd,v.digest AS vd
+        FROM sp_tags t JOIN sp_values n ON n.id=t.name_id JOIN sp_values v ON v.id=t.value_id
+        WHERE t.event_id=ANY(%s)''', (ids,)):
+        tags[bytes(row['event_id']).hex()].append(row)
+    for row in db.execute('''SELECT p.event_id,a.* FROM sp_p_refs p
+        JOIN sp_authors a ON a.id=p.author_id WHERE p.event_id=ANY(%s)''', (ids,)):
+        refs[bytes(row['event_id']).hex()].append(row)
+    return records, tags, refs
 
 
 def check_global_indexes(source, db):
@@ -270,27 +297,32 @@ def compare(source, target, db, manifest, *, backend=None, filter_samples=100, f
     for table, expected in (('sp_events', manifest['events']), ('sp_witness_jobs', manifest['jobs'])):
         if db.execute(f'SELECT count(*) AS n FROM {table}').fetchone()['n'] != expected:
             raise MigrationError('Target count mismatch: ' + table)
-    batch, queries, sampled = [], 0, 0
+    queries, sampled, index, last_report = 0, 0, 0, 0
+    # The comparison holds exclusive table locks, so cached full-identity
+    # lookups cannot become stale. PQ key lengths and entry count are bounded.
+    @lru_cache(maxsize=1024)
+    def author_lookup(profile, key):
+        return target._author(db, profile, key)
     stride = max(1, math.ceil(manifest['events'] / filter_samples))
-    for index, row in enumerate(events(source)):
-        event = checked_event(row, backend)
-        stored = db.execute('SELECT raw_json FROM sp_events WHERE id=%s', (bytes.fromhex(event.id),)).fetchone()
-        if stored is None or bytes(stored['raw_json']) != row['raw_json'].encode():
-            raise MigrationError('Target signed body mismatch: ' + event.id)
-        check_event_indexes(event, target, db)
-        batch.append(event.id)
-        if len(batch) == 200:
-            check_query(source, target, db, [{'ids': batch}])
-            batch = []
-        if index % stride == 0:
-            sampled += 1
-            for query in query_cases(event):
-                check_query(source, target, db, query)
-                queries += 1
-        if (index + 1) % 1000 == 0:
-            progress(f'Compared {index + 1}/{manifest["events"]} events')
-    if batch:
-        check_query(source, target, db, [{'ids': batch}])
+    for batch in batches(events(source)):
+        ids = [row['id'] for row in batch]
+        records, tags, refs = comparison_rows(db, [bytes.fromhex(value) for value in ids])
+        for row in batch:
+            event = checked_event(row, backend)
+            stored = records.get(event.id)
+            if stored is None or bytes(stored['raw_json']) != row['raw_json'].encode():
+                raise MigrationError('Target signed body mismatch: ' + event.id)
+            check_event_indexes(event, stored, tags[event.id], refs[event.id], author_lookup)
+            if index % stride == 0:
+                sampled += 1
+                for query in query_cases(event):
+                    check_query(source, target, db, query)
+                    queries += 1
+            index += 1
+        check_query(source, target, db, [{'ids': ids}])
+        if index // 1000 > last_report // 1000 or index == manifest['events']:
+            progress(f'Compared {index}/{manifest["events"]} events')
+            last_report = index
     for query in ([{}], [{'limit': 1}], *filters):
         check_query(source, target, db, query)
         queries += 1
@@ -317,9 +349,14 @@ def migrate(source_path, url, *, import_data, backend=None, filter_samples=100, 
         raise MigrationError('filter-samples must be between 1 and 10000')
     if type(statement_timeout_ms) is not int or not 1 <= statement_timeout_ms <= 3600000:
         raise MigrationError('statement-timeout-ms must be between 1 and 3600000')
+    timings = {}
+    phase = time.perf_counter()
     with source_store(source_path) as source:
+        timings['integrity'] = time.perf_counter() - phase
         progress('Fingerprinting SQLite snapshot')
+        phase = time.perf_counter()
         manifest = fingerprint(source)
+        timings['fingerprinting'] = time.perf_counter() - phase
         target = PostgreSQLEventStore(url, initialize=import_data, statement_timeout_ms=statement_timeout_ms)
         try:
             with target.pool.connection() as db:
@@ -343,14 +380,17 @@ def migrate(source_path, url, *, import_data, backend=None, filter_samples=100, 
                     for table in TABLES:
                         if db.execute(f'SELECT 1 FROM {table} LIMIT 1').fetchone():
                             raise MigrationError('Refusing nonempty target without matching import manifest')
-                    for index, row in enumerate(events(source), 1):
-                        event = checked_event(row, backend)
-                        target._save(event, connection=db, exclusive_import=True)
-                        # Preserve exact stored JSON bytes, not just equivalent signed fields.
-                        db.execute('UPDATE sp_events SET raw_json=%s WHERE id=%s',
-                                   (row['raw_json'].encode(), bytes.fromhex(event.id)))
-                        if index % 1000 == 0:
-                            progress(f'Imported {index}/{manifest["events"]} events (uncommitted)')
+                    phase = time.perf_counter()
+                    writer = ImportWriter(target, db)
+                    last_report = 0
+                    for batch in batches(events(source)):
+                        records = [(checked_event(row, backend), row['raw_json'].encode()) for row in batch]
+                        writer.write(records)
+                        if writer.written // 1000 > last_report // 1000 or writer.written == manifest['events']:
+                            seconds = max(time.perf_counter() - phase, 0.001)
+                            progress(f'Imported {writer.written}/{manifest["events"]} events (uncommitted; {writer.written/seconds:.1f} events/s)')
+                            last_report = writer.written
+                    writer.finish()
                     for index, row in enumerate(jobs(source), 1):
                         checked_job(row, source, backend)
                         db.execute('''INSERT INTO sp_witness_jobs(seq,digest,inputs,state,receipt,broadcast)
@@ -361,9 +401,17 @@ def migrate(source_path, url, *, import_data, backend=None, filter_samples=100, 
                                (max(1, manifest['jobs']), manifest['jobs'] > 0))
                     db.execute('INSERT INTO sp_import_manifest VALUES (1,1,%s,%s,%s)',
                                (manifest['source_digest'], manifest['events'], manifest['jobs']))
+                    timings['import'] = time.perf_counter() - phase
+                # Plan comparisons using the newly loaded data, not empty-table
+                # estimates. Never change statistics during comparison-only runs.
+                if import_data and not previous:
+                    db.execute('ANALYZE ' + ','.join(TABLES))
                 progress('Comparing preserved records, visibility, filters, and witness state')
+                phase = time.perf_counter()
                 result = compare(source, target, db, manifest, backend=backend,
                                  filter_samples=filter_samples, filters=filters)
+                timings['comparison'] = time.perf_counter() - phase
+                result['timings_seconds'] = {name: round(value, 3) for name, value in timings.items()}
                 result['action'] = 'already-imported' if import_data and previous else ('imported' if import_data else 'compared')
             progress('Transaction completed successfully')
             return result

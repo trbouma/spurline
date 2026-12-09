@@ -247,18 +247,17 @@ def test_import_advisory_locks_do_not_grow_with_distinct_values(tmp_path, postgr
             source.save(signed(content=str(i), tags=[['x', f'{i}:{j}'] for j in range(40)]))
     finally:
         source.close()
-    original = PostgreSQLEventStore._save
+    from spurline.import_batches import ImportWriter
+    original = ImportWriter.write
     counts = []
-    def observed(self, event, **kwargs):
-        result = original(self, event, **kwargs)
-        if kwargs.get('exclusive_import'):
-            db = kwargs['connection']
-            counts.append(db.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'").fetchone()['n'])
+    def observed(self, records):
+        result = original(self, records)
+        counts.append(self.db.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'").fetchone()['n'])
         return result
-    monkeypatch.setattr(PostgreSQLEventStore, '_save', observed)
+    monkeypatch.setattr(ImportWriter, 'write', observed)
     result = migrate(path, postgres_url, import_data=True, filter_samples=1)
     assert result['events'] == 400
-    assert len(counts) == 400 and set(counts) == {1}
+    assert len(counts) == 2 and set(counts) == {1}
 
 
 def test_import_lock_bypass_requires_exclusive_table_locks(postgres_url):
