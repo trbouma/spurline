@@ -18,16 +18,28 @@ logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
-    def __init__(self, database_path: Path) -> None:
+    def __init__(self, database_path: Path, *, read_only=False) -> None:
         self.database_path = database_path
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(self.database_path, check_same_thread=False)
+        if read_only:
+            self.connection = sqlite3.connect(self.database_path.resolve().as_uri() + '?mode=ro',
+                                             uri=True, check_same_thread=False)
+        else:
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
+            self.connection = sqlite3.connect(self.database_path, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self.lock = threading.Lock()
-        self.connection.execute("PRAGMA journal_mode=WAL")
+        if not read_only:
+            self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA foreign_keys=ON")
         try:
-            self._migrate()
+            if read_only:
+                required = {'events', 'witness_jobs', 'event_authors', 'matched_tags',
+                            'profiled_deletions', 'event_replacements'}
+                tables = {row[0] for row in self.connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if not required <= tables:
+                    raise ValueError('Use storage snapshot to prepare current comparison indexes first')
+            else:
+                self._migrate()
         except Exception:
             self.connection.close()
             raise

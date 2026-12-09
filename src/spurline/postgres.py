@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextlib import nullcontext
 from functools import wraps
 
 import psycopg
@@ -38,9 +39,11 @@ CREATE INDEX IF NOT EXISTS sp_events_kind ON sp_events(kind, created_at DESC, id
 CREATE TABLE IF NOT EXISTS sp_tags (
  name_id bigint REFERENCES sp_values, value_id bigint REFERENCES sp_values,
  event_id bytea REFERENCES sp_events, PRIMARY KEY(name_id, value_id, event_id));
+CREATE INDEX IF NOT EXISTS sp_tags_event ON sp_tags(event_id);
 CREATE TABLE IF NOT EXISTS sp_p_refs (
  author_id bigint REFERENCES sp_authors, event_id bytea REFERENCES sp_events,
  PRIMARY KEY(author_id, event_id));
+CREATE INDEX IF NOT EXISTS sp_p_refs_event ON sp_p_refs(event_id);
 CREATE TABLE IF NOT EXISTS sp_replacements (
  author_id bigint REFERENCES sp_authors, kind integer NOT NULL, discriminator bigint REFERENCES sp_values,
  event_id bytea NOT NULL REFERENCES sp_events, created_at bigint NOT NULL,
@@ -76,7 +79,7 @@ def storage_errors(method):
 
 
 class PostgreSQLEventStore:
-    def __init__(self, url, *, pool_size=4, timeout=5, statement_timeout_ms=30000):
+    def __init__(self, url, *, pool_size=4, timeout=5, statement_timeout_ms=30000, initialize=True):
         def configure(conn):
             conn.execute("SELECT set_config('statement_timeout', %s, false)", (str(statement_timeout_ms),))
             conn.execute("SET default_transaction_isolation TO 'read committed'")
@@ -86,6 +89,8 @@ class PostgreSQLEventStore:
                                    kwargs={'row_factory': dict_row, 'connect_timeout': 5})
         try:
             self.pool.wait(timeout=timeout)
+            if not initialize:
+                return
             with self.pool.connection() as db:
                 db.execute('SELECT pg_advisory_xact_lock(73419001)')
                 db.execute('CREATE TABLE IF NOT EXISTS sp_schema (version integer PRIMARY KEY)')
@@ -126,6 +131,9 @@ class PostgreSQLEventStore:
 
     @storage_errors
     def save(self, event, *, witness_job=None, queue_limit=1000, completed=None):
+        return self._save(event, witness_job=witness_job, queue_limit=queue_limit, completed=completed)
+
+    def _save(self, event, *, witness_job=None, queue_limit=1000, completed=None, connection=None):
         profile = select_algorithm(event.pubkey, event.tags)
         author = (profile, event.pubkey)
         key = replacement_key(event)
@@ -147,7 +155,7 @@ class PostgreSQLEventStore:
         # run in fresh READ COMMITTED statements after acquiring these locks.
         locks = {int.from_bytes(hashlib.sha256(b'a' + self._author_digest(*a)).digest()[:8], 'big', signed=True) for a in authors}
         locks.update(int.from_bytes(hashlib.sha256(b'v' + digest(v.encode())).digest()[:8], 'big', signed=True) for v in values)
-        with self.pool.connection() as db:
+        with self.pool.connection() if connection is None else nullcontext(connection) as db:
             if witness_job is not None or completed is not None:
                 db.execute('SELECT pg_advisory_xact_lock(73419002)')
             for bucket in sorted(locks):
@@ -190,12 +198,16 @@ class PostgreSQLEventStore:
 
     @storage_errors
     def query(self, filters):
+        return self._query(filters)
+
+    def _query(self, filters, *, connection=None):
         validate_filter_bounds(filters)
         limit = filter_limit(filters)
         matches = {}
-        with self.pool.connection() as db:
+        with self.pool.connection() if connection is None else nullcontext(connection) as db:
             # All OR branches see one consistent snapshot, without creating dictionary rows.
-            db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+            if connection is None:
+                db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
             for item in filters:
                 clauses = ["NOT EXISTS (SELECT 1 FROM sp_deletions d WHERE d.event_id=e.id AND d.author_id=e.author_id)",
                            "NOT EXISTS (SELECT 1 FROM sp_replacements r WHERE r.author_id=e.author_id AND r.kind=e.kind AND r.discriminator=e.discriminator AND r.event_id<>e.id)"]

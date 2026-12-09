@@ -120,6 +120,10 @@ The relay uses an async storage interface with SQLite as its default backend.
 See [Storage backends](docs/storage-backends.md) for query limits, failure handling,
 and [PostgreSQL operation](docs/postgresql-operation.md) for deployment and cutover requirements.
 
+Existing SQLite relays can use the [offline migration runbook](docs/sqlite-postgresql-migration.md)
+to create a snapshot, import it atomically, and compare records and witness state
+before selecting PostgreSQL. Setting the database URL alone does not migrate data.
+
 Relay queries apply author, kind, time, ID-prefix, and tag filters in the selected backend
 before loading event content. Results remain bounded by the existing relay
 limit. Database reads and writes run in worker threads so they do not block

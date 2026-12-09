@@ -1,0 +1,163 @@
+# SQLite to PostgreSQL migration
+
+Spurline provides three offline operator commands:
+
+- `storage snapshot`: create a consistent SQLite copy, including committed WAL data,
+  and prepare current comparison indexes on that copy only.
+- `storage import-postgres`: verify and import all historical events and witness
+  jobs into an empty PostgreSQL target, then compare before committing.
+- `storage compare-postgres`: independently repeat comparison against the same
+  snapshot and its completed import manifest. It does not initialize target schema.
+
+These commands never publish events, load a signing key, create observations, or
+issue new receipts. Verification of PQ signatures needs a trusted liboqs library.
+There is no signature-verification bypass and no automatic repair of invalid data.
+
+## Safety boundary
+
+Rehearse against a **separate empty database/schema** first. The production source
+remains unchanged. Use the [PostgreSQL setup guide](postgresql-operation.md) to
+provision the server and dedicated runtime role. Do not use OakGate's application
+database or its administrator credentials.
+
+Stop every relay process using the target before importing or comparing. Both
+commands require `--offline` as an explicit acknowledgement and take exclusive
+locks on Spurline's tables; this is not an online migration. Lock acquisition has
+a five-second timeout, so unexpected users cause failure rather than indefinite
+waiting. The flag does not stop processes for you.
+
+Migration SQL statements default to a five-minute timeout, separate from the
+runtime relay setting. `--statement-timeout-ms` can raise this to at most 3600000
+(one hour) for a measured large-data comparison. This is not a total-import timer.
+
+One transaction covers imported events, indexes, witness jobs, the import manifest,
+and verification. An error or cancellation rolls back those writes. Initial empty
+schema creation and PostgreSQL sequence allocation may remain. The importer is
+bounded-memory but deliberately uses a long transaction: provision disk/WAL space,
+allow a maintenance window, and measure runtime on the rehearsal copy. It may take
+substantial time on a large relay; there is no resumable partial-batch import.
+
+A rerun with the **identical** snapshot checks existing data and reports
+`already-imported`. Different snapshots or unrelated target records are refused.
+If the connection is lost during commit, rerun with the same snapshot to determine
+the outcome. Do not assume that a missing success message proves rollback.
+
+## What comparison checks
+
+- Every original signed event body is preserved byte-for-byte as stored in SQLite,
+  including signature and tag order. All source signatures and IDs are verified.
+- All event metadata, tag/reference indexes, replacement winners and deletion
+  records match, including future-target deletion records.
+- Every event's visible/hidden result matches, checked in bounded ID batches.
+- Every witness job's original inputs, state, receipt, broadcast flag and relative
+  processing order match. Receipt signatures and subject bindings are verified.
+- Deterministically spaced event samples drive extra author, tag, kind, time,
+  prefix, OR and limit queries. Default: 100 sampled events. Reports distinguish
+  these sampled filter checks from the exhaustive record/index/job checks.
+
+Use `--filter-samples 1000` for broader query sampling. `--filters-file` accepts
+additional filter sets, for example:
+
+```json
+[
+  [{"kinds": [1415, 1416]}],
+  [{"kinds": [1418], "limit": 100}],
+  [{"authors": ["FULL_AUTHOR_REFERENCE"]}]
+]
+```
+
+Replace the placeholder with a real reference. PQ authors use
+`ALGORITHM~fullhexkey`; bare ML-DSA-44 keys remain compatible aliases. Comparisons
+use **current profile-qualified semantics** on both stores. Upgrading the snapshot's
+indexes can intentionally correct legacy raw-key author/deletion behavior; this
+does not claim parity with an older relay's ambiguous raw-key semantics. The
+production source itself is not upgraded by these commands.
+
+## Deployment procedure
+
+Build the new image on your target machine first, using the PQ runtime if your
+data contains PQ events. Do not run `refresh-containers.sh` during the transfer:
+it starts services, while the migration requires the relay to remain stopped.
+The commands below assume the existing container paths `/data/spurline.sqlite3`
+and `/opt/liboqs/lib/liboqs.so`. Adjust them to your actual deployment.
+
+1. Rehearse on a copy and a separate target. Record the Spurline commit, reviewed
+   NIP-PQ draft, report, dataset size, runtime and required disk space. A rehearsal
+   while production continues receiving writes is not the final cutover snapshot.
+2. For final transfer, stop the relay and keep it stopped. Preserve a consistent
+   backup of the entire data directory, `.env`, administrative database and keys.
+   Keep any WAL/SHM files with their databases; never delete them to force startup.
+
+```sh
+docker compose stop spurline
+docker compose run --rm -T --no-deps --entrypoint spurline spurline \
+  storage snapshot --source /data/spurline.sqlite3 \
+  --output /data/migration-final.sqlite3
+```
+
+The output must be a new filename. It is created mode 0600. Ensure enough free
+space for the copy and its index backfill; SQLite index builds can also need more
+temporary space than the configured `/tmp` tmpfs. The original event database is
+opened read-only. The SQLite backup API includes committed WAL records.
+
+3. Point `SPURLINE_DATABASE_URL` in `.env` at the **fresh final** PostgreSQL target.
+   Ensure PostgreSQL is running and reachable, but do not start Spurline yet. Keep
+   `SPURLINE_DATABASE` and its `/data` mount unchanged: they still locate the
+   administrative SQLite database and service-identity sentinel. Keep the same
+   service and witness keys, policy, and operator authorization evidence.
+
+```sh
+docker compose run --rm -T --no-deps --entrypoint spurline spurline \
+  storage import-postgres --source /data/migration-final.sqlite3 --offline \
+  --liboqs-path /opt/liboqs/lib/liboqs.so \
+  > migration-import-report.json
+```
+
+For a purely classical source, omit `--liboqs-path`. Progress goes to stderr; the
+success report is JSON on stdout. Check the command's exit status and require
+`"status": "matched"` with `"action": "imported"` or `"already-imported"`.
+The report contains a logical SHA-256 fingerprint of all preserved source events
+and ordered jobs, not the physical SQLite file hash or a database password.
+
+4. Independently compare before allowing new writes:
+
+```sh
+docker compose run --rm -T --no-deps --entrypoint spurline spurline \
+  storage compare-postgres --source /data/migration-final.sqlite3 --offline \
+  --liboqs-path /opt/liboqs/lib/liboqs.so \
+  > migration-compare-report.json
+```
+
+5. Only after both checks succeed, start the relay with its PostgreSQL URL:
+
+```sh
+docker compose up -d --no-deps --force-recreate spurline
+docker compose logs --tail=100 spurline
+curl --max-time 10 -fsS http://127.0.0.1:8780/health
+```
+
+Confirm operator/witness status, then run the remote PQ test and Acorn record
+lifecycle test. Reconcile any uncertain payments before funded payment testing.
+Run only one relay process; PostgreSQL does not yet provide cross-process live
+subscription fan-out. Database migration does not require a new witness grant if
+the service identity, signing key, policy and authorization scope remain unchanged.
+
+## Witness continuity and rollback
+
+The administrative authorization database is **not** imported into PostgreSQL.
+Keep `spurline.sqlite3.service.sqlite3`, `service-identity.json`, key files, and
+configuration with their existing paths and permissions. Preserve exact policy
+bytes. The event-store importer alone is not a complete service backup.
+
+Pending jobs retain their original observation times. On restart the worker checks
+their original deadline, current authorization and clock policy. Jobs that expire
+during downtime may become unavailable; migration must not refresh timestamps to
+make them eligible. Already-issued but unbroadcast receipts retain at-least-once
+broadcast behavior; issued receipts are not regenerated.
+
+Before any PostgreSQL writes, rollback can select the original SQLite backend
+again. After PostgreSQL accepts records or advances witness jobs, simply reverting
+to the old SQLite snapshot loses that new state. Stop writes and preserve both
+stores for reconciliation; a reverse importer is not provided. Likewise, an exact
+snapshot comparison is expected to fail once normal relay activity changes the
+target. Keep the successful pre-start reports as the cutover record.

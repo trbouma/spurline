@@ -20,6 +20,11 @@ are now profile-qualified on both backends, with SQLite auxiliary-index backfill
 No production snapshot has been imported or compared, and multi-process relay
 broadcast remains out of scope. Stock strfry is unchanged.
 
+An [offline snapshot/import/comparison CLI](sqlite-postgresql-migration.md) now
+implements the migration path. It preserves exact event and witness-job payloads,
+checks signatures, and commits only after comparison succeeds. The snapshot and
+test evidence described below must still be collected for the deployed relay.
+
 ## Source and boundaries
 
 This design uses the **local, uncommitted** author-namespace and reference rules

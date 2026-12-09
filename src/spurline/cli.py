@@ -37,6 +37,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Externally visible ws:// or wss:// relay URL.",
     )
     commands = parser.add_subparsers(dest="command")
+    storage = commands.add_parser('storage', help='Offline SQLite snapshot and PostgreSQL migration.')
+    storage_actions = storage.add_subparsers(dest='storage_action', required=True)
+    snapshot = storage_actions.add_parser('snapshot', help='Create a consistent, upgraded SQLite copy; never modify the source.')
+    snapshot.add_argument('--source', type=Path, required=True)
+    snapshot.add_argument('--output', type=Path, required=True, help='New file; existing files are never overwritten.')
+    for action in ('import-postgres', 'compare-postgres'):
+        command = storage_actions.add_parser(action, help='Use SPURLINE_DATABASE_URL as the offline target.')
+        command.add_argument('--source', type=Path, required=True, help='Prepared SQLite snapshot.')
+        command.add_argument('--offline', action='store_true', required=True,
+                             help='Confirm all relay processes using the target are stopped.')
+        command.add_argument('--liboqs-path', type=Path, help='Trusted liboqs required when source contains PQ events.')
+        command.add_argument('--filter-samples', type=int, default=100,
+                             help='Evenly sampled events for supplementary author/tag/time filters; all bodies and ID visibility are checked.')
+        command.add_argument('--filters-file', type=Path, help='JSON list of additional filter sets, e.g. [[{"kinds":[1418]}]].')
+        command.add_argument('--statement-timeout-ms', type=int, default=300000,
+                             help='Per-statement PostgreSQL timeout, default 300000, maximum 3600000; not total import duration.')
     pq_key = commands.add_parser("pq-keygen", help="Create a private PQ witness key file.")
     pq_key.add_argument("--file", type=Path, required=True)
     pq_key.add_argument("--liboqs-path", type=Path, required=True)
@@ -148,6 +164,30 @@ def witness_command(args, settings):
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.command == 'storage':
+        from .migration import migrate, snapshot
+        from .pq import load_backend
+        import os
+        try:
+            if args.storage_action == 'snapshot':
+                result = snapshot(args.source, args.output)
+            else:
+                filters = json.loads(args.filters_file.read_text()) if args.filters_file else []
+                if not isinstance(filters, list) or any(not isinstance(item, list) for item in filters):
+                    raise ValueError('filters-file must contain a list of filter sets')
+                result = migrate(args.source, os.getenv('SPURLINE_DATABASE_URL'),
+                                 import_data=args.storage_action == 'import-postgres',
+                                 backend=load_backend(args.liboqs_path) if args.liboqs_path else None,
+                                 filter_samples=args.filter_samples, filters=filters,
+                                 statement_timeout_ms=args.statement_timeout_ms)
+        except Exception as exc:
+            # Driver diagnostics can contain connection details. Do not print a DSN
+            # or event contents; a failed import never reports successful completion.
+            from .migration import MigrationError
+            detail = str(exc) if isinstance(exc, MigrationError) else type(exc).__name__
+            parser.exit(1, f'Migration failed: {detail}. No successful import confirmed.\n')
+        print(json.dumps(result, indent=2))
+        return
     if args.command == "pq-keygen":
         from .pq import generate_witness_key, load_backend
         try:

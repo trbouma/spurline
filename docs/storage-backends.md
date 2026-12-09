@@ -160,8 +160,9 @@ synthetic SQLite backup is replayed twice and compared with PostgreSQL, includin
 preserved signed bodies. This is not a completed migration of the deployed relay.
 
 The [original design and migration test plan](postgresql-profile-qualified-storage.md)
-remain useful for production cutover: an operator-facing importer, a comparison
-against a copy of real data, and representative load tests are still required.
+remain useful for production cutover. The [offline importer](sqlite-postgresql-migration.md)
+now provides atomic transfer and comparison; a successful comparison against a
+copy of real data and representative load tests are still required.
 Do not point an existing deployment at an empty PostgreSQL database expecting
 its SQLite records and witness jobs to appear there.
 

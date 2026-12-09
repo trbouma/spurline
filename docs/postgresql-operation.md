@@ -147,9 +147,10 @@ the Spurline image.
 2. Take a consistent SQLite backup, including historical events and witness jobs,
    plus the administrative state and keys. Do not copy a live database file while
    ignoring its WAL. Work only on the copy for comparison.
-3. Build and validate an operator-facing importer. Import preserved events and
-   witness state without issuing new receipts; preserve unavailable, pending,
-   issued, and broadcast status. Ordinary publication is not a migration API.
+3. Use the [offline importer and comparison runbook](sqlite-postgresql-migration.md).
+   It preserves events and witness state without issuing new receipts, including
+   unavailable, pending, issued, and broadcast status. Ordinary publication is
+   not a migration API.
 4. Compare author/tag filtering, replacement, deletion, raw signed bodies, receipt
    retrieval and replay on the real copy. Report intentional namespace corrections
    separately from regressions. Repeat import must not duplicate events or receipts.
@@ -160,6 +161,6 @@ the Spurline image.
    payment testing. Record a rollback plan that accounts for new PostgreSQL writes;
    reverting to an old SQLite snapshot alone would lose those writes.
 
-The importer, production-copy comparison, and representative load test remain
-follow-up work. No Docker image build or deployment is required to run the native
-backend tests.
+The importer and automated comparison checks are implemented. Running them on a
+production copy and completing representative load tests remain deployment gates.
+No Docker image build or deployment is required to run the native backend tests.
