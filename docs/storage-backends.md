@@ -12,26 +12,65 @@ Backend setup currently happens before requests are served.
 
 ## Query and failure contract
 
-Queries preserve existing semantics: filters are ORed, results are deduplicated,
-same-author deletions hide their targets, and results are ordered by descending
-creation time and event ID. The largest requested limit applies to the merged
+Filters are ORed, results are deduplicated, same-author deletions hide their
+targets, and results are ordered by descending creation time, then ascending
+event ID for timestamp ties. The largest requested limit applies to the merged
 result, with a default of 500 and a ceiling of 5000.
 
 Requests allow at most 16 filters, 2000 values per filter, 128 partial prefixes
-per ID/author field, and 4096 characters per string. Integers must fit a signed
+per ID/author field, and 8192 characters per string. Integers must fit a signed
 64-bit value. Complete IDs use SQL `IN` expressions. Invalid requests receive
 `CLOSED` while their WebSocket remains usable. Backend failures raise
 `StorageError`: queries receive `CLOSED`, and publications receive an unsuccessful
 `OK` without claiming that a commit definitely did not happen. Connection cleanup
 runs even when a handler fails unexpectedly.
 
-SQLite inserts the event, tag entries, and deletion records in one transaction;
+SQLite inserts the event, tag entries, replacement index, and deletion records in one transaction;
 failed writes roll back. Its single connection and lock still serialize database
 work. Moving that work to threads protects the event loop, but does not provide
 parallel database access. Filter limits bound request complexity, not execution
 time; query deadlines and bounded concurrency remain future work.
 
+## Replaceable events
+
+Following [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md#kinds),
+normal queries return only the newest event for each replacement identity:
+
+- Kinds 0, 3, and 10000-19999: signature profile, full author key, and kind.
+- Kinds 30000-39999: the same identity plus the first `d` tag value. A missing
+  `d` tag or a first `d` tag without a value uses the empty string.
+- Greatest `created_at` wins; equal timestamps select the lowest event ID.
+
+Profile qualification follows the local NIP-PQ draft. Tagged and inferred
+ML-DSA-44 keys share an identity; a Schnorr key and an SLH-DSA key with identical
+bytes do not. This does not yet implement profile-qualified author/tag filtering
+or deletion authority; those remain part of the PostgreSQL namespace work.
+
+All original signed events remain stored unchanged. Replacement selection is
+global within a slot, before request filtering and limits: an old version does
+not reappear through an ID, tag, or historical time filter. Deleting the winner
+hides it without resurrecting an older version. A subsequent newer event can
+become the winner. Live subscriptions suppress already-superseded arrivals;
+events previously delivered to clients cannot be retracted.
+
+The replacement index is backfilled transactionally on first startup after an
+upgrade. Back up the SQLite database using a consistent SQLite backup before
+deployment, and allow time for the first-start scan. No signed event is rewritten
+or re-witnessed. If historical replacement metadata cannot be interpreted,
+startup fails rather than silently assigning a different author identity.
+
+Kinds 1415-1418 remain regular events: distinct records and witness receipts are
+not collapsed. This change does not add address-target deletion, change ephemeral
+event storage, or change the merged-limit rule. PostgreSQL implementations must
+also pass the replacement contract in `tests/test_replacement.py`.
+
 ## PostgreSQL path
+
+The [profile-qualified PostgreSQL storage design](postgresql-profile-qualified-storage.md)
+proposes binary author dictionaries, compact event/reference indexes, and a
+SQLite-copy migration test plan. It follows the local uncommitted NIP-PQ author
+namespace draft, distinguishes current SQLite parity from intentional semantic
+changes, and leaves automatic witness persistence as a cutover prerequisite.
 
 PostgreSQL is planned, not implemented. A backend should use an async connection
 pool, its own schema migrations and indexes, atomic writes, and the same filter

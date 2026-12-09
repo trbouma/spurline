@@ -8,6 +8,7 @@ from typing import Any
 
 from .events import StoredEvent
 from .filters import exact_key_length, filter_limit, validate_filter_bounds
+from .replacement import replacement_key
 
 
 class EventStore:
@@ -19,7 +20,11 @@ class EventStore:
         self.lock = threading.Lock()
         self.connection.execute("PRAGMA journal_mode=WAL")
         self.connection.execute("PRAGMA foreign_keys=ON")
-        self._migrate()
+        try:
+            self._migrate()
+        except Exception:
+            self.connection.close()
+            raise
 
     def close(self) -> None:
         with self.lock:
@@ -51,6 +56,7 @@ class EventStore:
             )
             if cursor.rowcount > 0:
                 self._index_tags(event.id, event.tags)
+                self._index_replacement(event)
             if event.kind == 5:
                 self._record_deletions(event)
             if completed is not None:
@@ -81,6 +87,17 @@ class EventStore:
         with self.lock:
             for relay_filter in filters:
                 clauses = ["NOT EXISTS (SELECT 1 FROM deletions d WHERE d.event_id = events.id AND d.deleted_by = events.pubkey)"]
+                # Compare against all versions, including deleted winners, so old
+                # state cannot resurface through a restrictive filter or deletion.
+                clauses.append("""NOT EXISTS (
+                    SELECT 1 FROM event_replacements current
+                    JOIN event_replacements newer
+                      ON newer.profile = current.profile AND newer.pubkey = current.pubkey
+                     AND newer.kind = current.kind AND newer.discriminator = current.discriminator
+                    WHERE current.event_id = events.id
+                      AND (newer.created_at > current.created_at OR
+                           (newer.created_at = current.created_at AND newer.event_id < current.event_id))
+                )""")
                 parameters: list[Any] = []
                 for key, column in (("ids", "id"), ("authors", "pubkey")):
                     if key not in relay_filter:
@@ -112,13 +129,21 @@ class EventStore:
                         parameters.extend([key[1:], *values])
                 rows = self.connection.execute(
                     "SELECT raw_json FROM events WHERE " + " AND ".join(clauses)
-                    + " ORDER BY created_at DESC, id DESC LIMIT ?",
+                    + " ORDER BY created_at DESC, id ASC LIMIT ?",
                     [*parameters, limit],
                 )
                 for row in rows:
                     event = StoredEvent.from_dict(json.loads(row["raw_json"]))
                     matches[event.id] = event
-        return sorted(matches.values(), key=lambda event: (event.created_at, event.id), reverse=True)[:limit]
+        return sorted(matches.values(), key=lambda event: (-event.created_at, event.id))[:limit]
+
+    def _index_replacement(self, event: StoredEvent) -> None:
+        key = replacement_key(event)
+        if key is not None:
+            self.connection.execute(
+                "INSERT INTO event_replacements (event_id, profile, pubkey, kind, discriminator, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (event.id, *key, event.created_at),
+            )
 
     def _index_tags(self, event_id: str, tags: list[list[str]]) -> None:
         self.connection.executemany(
@@ -176,6 +201,23 @@ class EventStore:
                 if not exists:
                     for row in self.connection.execute("SELECT id, tags_json FROM events"):
                         self._index_tags(row["id"], json.loads(row["tags_json"]))
+                replacements_exist = self.connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_replacements'"
+                ).fetchone()
+                self.connection.execute("""CREATE TABLE IF NOT EXISTS event_replacements (
+                    event_id TEXT PRIMARY KEY, profile TEXT NOT NULL, pubkey TEXT NOT NULL,
+                    kind INTEGER NOT NULL, discriminator TEXT NOT NULL, created_at INTEGER NOT NULL
+                )""")
+                self.connection.execute("""CREATE INDEX IF NOT EXISTS idx_replacement_slot
+                    ON event_replacements(profile, pubkey, kind, discriminator, created_at DESC, event_id ASC)""")
+                if not replacements_exist:
+                    for row in self.connection.execute("""SELECT raw_json FROM events
+                        WHERE kind IN (0, 3) OR kind >= 10000 AND kind < 20000
+                           OR kind >= 30000 AND kind < 40000"""):
+                        self._index_replacement(StoredEvent.from_dict(json.loads(row["raw_json"])))
+                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_nip01_order ON events(created_at DESC, id ASC)")
+                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_nip01_order ON events(kind, created_at DESC, id ASC)")
+                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_author_nip01_order ON events(pubkey, created_at DESC, id ASC)")
                 self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_order ON events(created_at DESC, id DESC)")
                 self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_order ON events(kind, created_at DESC, id DESC)")
                 self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_author_order ON events(pubkey, created_at DESC, id DESC)")

@@ -23,6 +23,7 @@ from .witness import WitnessAuthorization
 from .automatic_witness import AutomaticWitness
 from .storage import EventStorage, SQLiteStorage, StorageError
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
+from .replacement import is_replaceable
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +161,13 @@ class RelayService:
         self.connections[websocket].pop(payload[1], None)
 
     async def broadcast(self, event: StoredEvent) -> None:
+        if is_replaceable(event.kind):
+            try:
+                if not await self.store.query([{"ids": [event.id]}]):
+                    return
+            except StorageError:
+                logger.exception("Could not check replacement visibility for broadcast")
+                return
         sends = []
         for websocket, subscriptions in list(self.connections.items()):
             for subscription_id, filters in subscriptions.items():

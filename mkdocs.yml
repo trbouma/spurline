@@ -35,6 +35,7 @@ nav:
       - Why Spurline?: why-spurline.md
       - Runtime Model: runtime-model.md
       - Storage Backends: storage-backends.md
+      - PostgreSQL Storage Design: postgresql-profile-qualified-storage.md
       - Selective Relay Synchronization: selective-relay-synchronization.md
       - Optional Post Quantum Anchors: post-quantum-anchor-events.md
       - Append Only Evidence Policy: append-only-evidence-policy.md

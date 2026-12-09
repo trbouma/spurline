@@ -103,7 +103,7 @@ def test_sql_filters_match_existing_semantics(tmp_path, filters):
     for event in events:
         store.save(event)
     expected = sorted((e for e in events if matches_any_filter(e, filters)),
-                      key=lambda e: (e.created_at, e.id), reverse=True)[:filter_limit(filters)]
+                      key=lambda e: (-e.created_at, e.id))[:filter_limit(filters)]
     assert store.query(filters) == expected
     store.close()
 

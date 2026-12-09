@@ -21,7 +21,7 @@ class EventStorage(Protocol):
         ...
 
     async def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]:
-        """Return unique, visible events ordered by descending timestamp and ID."""
+        """Return visible replacement winners, timestamp descending and ID ascending."""
         ...
 
     async def close(self) -> None:
