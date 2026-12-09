@@ -391,7 +391,7 @@ def test_verification_admission_is_bounded(tmp_path, monkeypatch):
     async def run():
         store = AsyncMock()
         store.save.return_value = True
-        relay = RelayService(store, verification_concurrency=1)
+        relay = RelayService(store, verification_concurrency=1, verification_queue_limit=0)
         first, second = AsyncMock(), AsyncMock()
         task = asyncio.create_task(relay._handle_event(first, ['EVENT', event.data()]))
         try:

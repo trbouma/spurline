@@ -96,6 +96,48 @@ not collapsed. This change does not add address-target deletion, change ephemera
 event storage, or change the merged-limit rule. PostgreSQL implementations must
 also pass the replacement contract in `tests/test_replacement.py`.
 
+## Publication admission
+
+Short publication bursts wait for signature-verification capacity rather than
+being immediately rejected. Configure these per-process bounds in `.env`:
+
+```dotenv
+SPURLINE_VERIFICATION_CONCURRENCY=4
+SPURLINE_VERIFICATION_QUEUE_LIMIT=64
+SPURLINE_VERIFICATION_WAIT_SECONDS=5
+```
+
+The queue limit counts waiting publishers, not active verification workers.
+Zero disables waiting and restores immediate rejection when busy. The wait must
+be finite and positive. Queue capacity checks do not yield, and cancellation or
+timeout removes the waiter. The semaphore preserves queued acquisition order.
+
+The timeout covers only waiting for admission: it does not interrupt signature
+verification, witness acceptance, or database writes. A running native task
+retains its slot until it finishes, even if its caller is cancelled. Signature
+checks, duplicate handling, and acknowledgement-after-storage semantics remain
+unchanged. Automatic witness acceptance continues to hold the same slot through
+its synchronous persistence operation.
+
+When the queue is full or the wait expires, Spurline returns a negative `OK`
+with `rate-limited: verification capacity reached` and a queue-full or timeout
+detail. That event has not been validated or stored by this attempt. This does
+**not** establish the outcome of a multi-step payment: earlier mint or relay
+operations may already have succeeded. Reconcile uncertain payments instead of
+blindly retrying them.
+
+Health checks and requests on other connections remain responsive while
+publishers wait. Messages on a publishing connection are still handled in order;
+the next message on that connection waits for its current publication handler.
+Queued events consume memory up to the configured message limit plus decoded
+object overhead, so do not raise queue capacity without considering memory.
+These bounds are not a substitute for proxy connection limits or per-client
+abuse controls, and they do not solve sustained storage overload.
+
+No database migration or witness reauthorization is needed for these settings.
+Rebuild/recreate the relay on the target host to deploy the code; then check
+health and logs. Reconcile the source wallet before repeating funded Acorn tests.
+
 ## PostgreSQL path
 
 The [profile-qualified PostgreSQL storage design](postgresql-profile-qualified-storage.md)

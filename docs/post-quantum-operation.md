@@ -265,8 +265,11 @@ It validates signatures and binding to the policy advertised by the target HTTPS
 service. It does not establish an external trust anchor.
 
 Application messages default to 1 MiB, subscriptions to 64 per connection, and
-concurrent event verification to four tasks. Excess verification is rejected
-with a retryable `rate-limited:` response instead of an unbounded work queue.
+concurrent event verification to four tasks. Short bursts can wait for a slot:
+up to 64 publishers per process, for at most 5 seconds each. A full queue or
+expired admission wait receives a negative `OK` with `rate-limited:` before
+validation or persistence begins for that event. See
+[publication admission settings](storage-backends.md#publication-admission).
 Verification runs off the event loop. Deployments should also set transport
 message limits and connection limits at their server/proxy boundary.
 

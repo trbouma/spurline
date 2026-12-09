@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,6 +45,8 @@ class Settings:
     pq_witness_key_file: Path | None = None
     max_message_bytes: int = 1048576
     verification_concurrency: int = 4
+    verification_queue_limit: int = 64
+    verification_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:
         if self.witness_algorithm not in {'auto', 'classical', *ALGORITHMS}:
@@ -62,6 +65,10 @@ class Settings:
             raise ValueError("PQ witness signing requires PQ and witnessing enabled")
         if self.max_message_bytes < 16384 or self.verification_concurrency < 1:
             raise ValueError("message limit must be >= 16384 and verification concurrency positive")
+        if type(self.verification_queue_limit) is not int or self.verification_queue_limit < 0:
+            raise ValueError("SPURLINE_VERIFICATION_QUEUE_LIMIT must be a nonnegative integer")
+        if not math.isfinite(self.verification_wait_seconds) or self.verification_wait_seconds <= 0:
+            raise ValueError("SPURLINE_VERIFICATION_WAIT_SECONDS must be finite and positive")
         if self.witness_clock_mode not in {"bounded", "operational", "system"}:
             raise ValueError("SPURLINE_WITNESS_CLOCK_MODE must be bounded, operational or system")
         if self.witness_enabled and not self.service_nsec:
@@ -101,6 +108,8 @@ class Settings:
             pq_witness_key_file=Path(os.environ["SPURLINE_PQ_WITNESS_KEY_FILE"]) if os.getenv("SPURLINE_PQ_WITNESS_KEY_FILE") else None,
             max_message_bytes=int(os.getenv("SPURLINE_MAX_MESSAGE_BYTES", "1048576")),
             verification_concurrency=int(os.getenv("SPURLINE_VERIFICATION_CONCURRENCY", "4")),
+            verification_queue_limit=int(os.getenv("SPURLINE_VERIFICATION_QUEUE_LIMIT", "64")),
+            verification_wait_seconds=float(os.getenv("SPURLINE_VERIFICATION_WAIT_SECONDS", "5")),
             witness_enabled=_env_bool("SPURLINE_WITNESS_ENABLED", default=False),
             witness_clock_mode=os.getenv("SPURLINE_WITNESS_CLOCK_MODE", "bounded"),
             witness_clock_file=Path(os.environ["SPURLINE_WITNESS_CLOCK_FILE"]) if os.getenv("SPURLINE_WITNESS_CLOCK_FILE") else None,

@@ -30,16 +30,63 @@ logger = logging.getLogger(__name__)
 SubscriptionMap = dict[str, list[dict[str, Any]]]
 
 
+class VerificationAdmissionRejected(Exception):
+    pass
+
+
 class RelayService:
     def __init__(self, store: EventStorage, *, verify_signatures: bool = True,
-                 pq_backend=None, max_message_bytes=1048576, verification_concurrency=4) -> None:
+                 pq_backend=None, max_message_bytes=1048576, verification_concurrency=4,
+                 verification_queue_limit=64, verification_wait_seconds=5.0) -> None:
         self.store = store
         self.verify_signatures = verify_signatures
         self.witness = None
         self.pq_backend = pq_backend
         self.max_message_bytes = max_message_bytes
         self.verifications = asyncio.Semaphore(verification_concurrency)
+        self.verification_queue_limit = verification_queue_limit
+        self.verification_wait_seconds = verification_wait_seconds
+        self.verification_waiters = 0
         self.connections: dict[WebSocket, SubscriptionMap] = {}
+
+    @asynccontextmanager
+    async def verification_slot(self):
+        if self.verifications.locked():
+            if self.verification_waiters >= self.verification_queue_limit:
+                raise VerificationAdmissionRejected("queue full")
+            self.verification_waiters += 1
+            try:
+                # Timeout covers admission only, never native work or a write.
+                async with asyncio.timeout(self.verification_wait_seconds):
+                    await self.verifications.acquire()
+            except TimeoutError:
+                raise VerificationAdmissionRejected("wait timed out") from None
+            finally:
+                self.verification_waiters -= 1
+        else:
+            await self.verifications.acquire()
+        try:
+            yield
+        finally:
+            self.verifications.release()
+
+    async def _native_work(self, function, *args, **kwargs):
+        task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # Repeated cancellation must not release capacity while a thread
+            # still verifies or persists an event. Consume its eventual error.
+            while not task.done():
+                try:
+                    await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not task.cancelled():
+                task.exception()
+            raise
 
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
@@ -81,25 +128,15 @@ class RelayService:
         event_id = raw_event.get("id") if isinstance(raw_event, dict) else ""
 
         try:
-            if self.verifications.locked():
-                await websocket.send_json(["OK", event_id, False, "rate-limited: verification capacity reached"])
-                return
-            async with self.verifications:
-                task = asyncio.create_task(asyncio.to_thread(validate_event, raw_event,
-                    verify_signature=self.verify_signatures, pq_backend=self.pq_backend))
-                try:
-                    event = await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    # Native work cannot be cancelled: retain its admission slot until done.
-                    await task
-                    raise
+            async with self.verification_slot():
+                event = await self._native_work(validate_event, raw_event,
+                    verify_signature=self.verify_signatures, pq_backend=self.pq_backend)
                 if self.witness:
-                    task = asyncio.create_task(asyncio.to_thread(self.witness.accept, event))
-                    try:
-                        inserted = await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        await task
-                        raise
+                    inserted = await self._native_work(self.witness.accept, event)
+        except VerificationAdmissionRejected as exc:
+            await websocket.send_json(["OK", event_id, False,
+                                       f"rate-limited: verification capacity reached ({exc})"])
+            return
         except EventValidationError as exc:
             await websocket.send_json(["OK", event_id, False, f"invalid: {exc}"])
             return
@@ -183,7 +220,9 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     store = store if store is not None else SQLiteStorage(configured.database_path)
     relay = RelayService(store, verify_signatures=configured.verify_signatures, pq_backend=pq_backend,
                          max_message_bytes=configured.max_message_bytes,
-                         verification_concurrency=configured.verification_concurrency)
+                         verification_concurrency=configured.verification_concurrency,
+                         verification_queue_limit=configured.verification_queue_limit,
+                         verification_wait_seconds=configured.verification_wait_seconds)
     if configured.witness_enabled:
         if not isinstance(store, SQLiteStorage):
             raise ValueError("automatic witnessing currently requires SQLiteStorage")
