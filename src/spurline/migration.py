@@ -345,7 +345,7 @@ def migrate(source_path, url, *, import_data, backend=None, filter_samples=100, 
                             raise MigrationError('Refusing nonempty target without matching import manifest')
                     for index, row in enumerate(events(source), 1):
                         event = checked_event(row, backend)
-                        target._save(event, connection=db)
+                        target._save(event, connection=db, exclusive_import=True)
                         # Preserve exact stored JSON bytes, not just equivalent signed fields.
                         db.execute('UPDATE sp_events SET raw_json=%s WHERE id=%s',
                                    (row['raw_json'].encode(), bytes.fromhex(event.id)))

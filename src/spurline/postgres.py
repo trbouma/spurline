@@ -133,7 +133,18 @@ class PostgreSQLEventStore:
     def save(self, event, *, witness_job=None, queue_limit=1000, completed=None):
         return self._save(event, witness_job=witness_job, queue_limit=queue_limit, completed=completed)
 
-    def _save(self, event, *, witness_job=None, queue_limit=1000, completed=None, connection=None):
+    def _save(self, event, *, witness_job=None, queue_limit=1000, completed=None,
+              connection=None, exclusive_import=False):
+        if exclusive_import:
+            if connection is None:
+                raise StorageError('Exclusive import requires an existing transaction')
+            # The importer holds table locks for its whole transaction. Requiring
+            # them here makes bypassing per-value locks fail closed for other callers.
+            held = connection.execute('''SELECT count(*) AS n FROM pg_locks
+                WHERE pid=pg_backend_pid() AND granted AND mode='AccessExclusiveLock'
+                  AND relation IN ('sp_authors'::regclass, 'sp_values'::regclass)''').fetchone()['n']
+            if held != 2:
+                raise StorageError('Exclusive import requires locked author and value tables')
         profile = select_algorithm(event.pubkey, event.tags)
         author = (profile, event.pubkey)
         key = replacement_key(event)
@@ -153,8 +164,10 @@ class PostgreSQLEventStore:
         # Lock digest buckets in a stable order before full-value interning.
         # Collisions serialize but never merge identities; equality checks above
         # run in fresh READ COMMITTED statements after acquiring these locks.
-        locks = {int.from_bytes(hashlib.sha256(b'a' + self._author_digest(*a)).digest()[:8], 'big', signed=True) for a in authors}
-        locks.update(int.from_bytes(hashlib.sha256(b'v' + digest(v.encode())).digest()[:8], 'big', signed=True) for v in values)
+        locks = set()
+        if not exclusive_import:
+            locks = {int.from_bytes(hashlib.sha256(b'a' + self._author_digest(*a)).digest()[:8], 'big', signed=True) for a in authors}
+            locks.update(int.from_bytes(hashlib.sha256(b'v' + digest(v.encode())).digest()[:8], 'big', signed=True) for v in values)
         with self.pool.connection() if connection is None else nullcontext(connection) as db:
             if witness_job is not None or completed is not None:
                 db.execute('SELECT pg_advisory_xact_lock(73419002)')

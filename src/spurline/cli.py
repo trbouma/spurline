@@ -185,6 +185,13 @@ def main() -> None:
             # or event contents; a failed import never reports successful completion.
             from .migration import MigrationError
             detail = str(exc) if isinstance(exc, MigrationError) else type(exc).__name__
+            import psycopg
+            if isinstance(exc, psycopg.errors.OutOfMemory):
+                if exc.diag.message_primary == 'out of shared memory':
+                    detail = ('PostgreSQL shared-memory exhaustion (SQLSTATE 53200); '
+                              'inspect database logs and lock usage, not just container RAM')
+                else:
+                    detail = 'PostgreSQL memory exhaustion (SQLSTATE 53200); inspect database logs'
             parser.exit(1, f'Migration failed: {detail}. No successful import confirmed.\n')
         print(json.dumps(result, indent=2))
         return

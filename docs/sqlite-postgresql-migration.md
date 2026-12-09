@@ -161,3 +161,31 @@ to the old SQLite snapshot loses that new state. Stop writes and preserve both
 stores for reconciliation; a reverse importer is not provided. Likewise, an exact
 snapshot comparison is expected to fail once normal relay activity changes the
 target. Keep the successful pre-start reports as the cutover record.
+
+## Recovering from shared-memory exhaustion
+
+An early importer version reused normal publication's per-author/value advisory
+locks inside the single import transaction. Distinct keys and tags accumulated
+locks until PostgreSQL could raise `OutOfMemory` (SQLSTATE 53200), with server
+diagnostics `out of shared memory` and a `max_locks_per_transaction` hint. This is
+not necessarily exhaustion of the container's RAM. PostgreSQL advisory locks use
+a finite [shared lock table](https://www.postgresql.org/docs/17/explicit-locking.html#ADVISORY-LOCKS).
+
+The corrected importer relies on its existing exclusive table locks instead of
+accumulating per-value advisory locks. The storage helper verifies that it holds
+both dictionary-table locks before enabling this path. Normal relay publication
+retains its bucket locks and collision-safe full-value comparisons. Atomic import,
+validation, comparison, and rollback behavior are unchanged.
+
+Keep the completed SQLite snapshot. Update and rebuild the image on the target
+without running the refresh script or recreating the live relay, then rerun the
+same rehearsal import against the same rehearsal database. A failed pre-commit
+transaction rolls back; if the commit outcome is uncertain, the matching manifest
+and comparison determine whether the snapshot was already imported. Do not clear
+tables or raise lock limits just to bypass this error. No database tuning is
+required for this fix. Repeated imports still perform the full integrity scan and
+verification; they do not resume at the last logged record count.
+
+If failure persists, inspect PostgreSQL logs to distinguish lock-table exhaustion
+from other memory errors. The CLI now reports shared-memory exhaustion explicitly
+without printing SQL statements, event contents, or connection credentials.

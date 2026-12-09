@@ -235,3 +235,76 @@ def test_new_witness_sequence_follows_imported_order(populated, postgres_url):
         assert target.witness_rows(digest)[0]['seq'] == result['jobs'] + 1
     finally:
         target.close()
+
+
+def test_import_advisory_locks_do_not_grow_with_distinct_values(tmp_path, postgres_url, monkeypatch):
+    path = tmp_path / 'many-values.sqlite3'
+    source = EventStore(path)
+    try:
+        # 16,000 distinct values exceed a default test server's lock capacity
+        # if the importer retains one transaction advisory lock per value.
+        for i in range(400):
+            source.save(signed(content=str(i), tags=[['x', f'{i}:{j}'] for j in range(40)]))
+    finally:
+        source.close()
+    original = PostgreSQLEventStore._save
+    counts = []
+    def observed(self, event, **kwargs):
+        result = original(self, event, **kwargs)
+        if kwargs.get('exclusive_import'):
+            db = kwargs['connection']
+            counts.append(db.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'").fetchone()['n'])
+        return result
+    monkeypatch.setattr(PostgreSQLEventStore, '_save', observed)
+    result = migrate(path, postgres_url, import_data=True, filter_samples=1)
+    assert result['events'] == 400
+    assert len(counts) == 400 and set(counts) == {1}
+
+
+def test_import_lock_bypass_requires_exclusive_table_locks(postgres_url):
+    from spurline.storage import StorageError
+    target = PostgreSQLEventStore(postgres_url)
+    try:
+        with pytest.raises(StorageError, match='existing transaction'):
+            target._save(signed(), exclusive_import=True)
+        with target.pool.connection() as db:
+            with pytest.raises(StorageError, match='locked author and value'):
+                target._save(signed(), connection=db, exclusive_import=True)
+            db.execute('LOCK TABLE sp_authors IN ACCESS EXCLUSIVE MODE')
+            with pytest.raises(StorageError, match='locked author and value'):
+                target._save(signed(), connection=db, exclusive_import=True)
+        assert target.query([{}]) == []
+    finally:
+        target.close()
+
+
+def test_normal_writes_retain_bucket_locks(postgres_url):
+    target = PostgreSQLEventStore(postgres_url)
+    try:
+        with target.pool.connection() as db:
+            target._save(signed(tags=[['x', 'distinct']]), connection=db)
+            assert db.execute("SELECT count(*) AS n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'").fetchone()['n'] == 3
+    finally:
+        target.close()
+
+
+def test_cli_reports_shared_memory_without_leaking_driver_details(monkeypatch, capsys):
+    import psycopg
+    from types import SimpleNamespace
+    from spurline.cli import main
+    class SharedMemoryError(psycopg.errors.OutOfMemory):
+        @property
+        def diag(self):
+            return SimpleNamespace(message_primary='out of shared memory')
+    def failed(*args, **kwargs):
+        raise SharedMemoryError('private connection details must not be printed')
+    monkeypatch.setattr('spurline.migration.migrate', failed)
+    monkeypatch.setattr('sys.argv', ['spurline', 'storage', 'import-postgres', '--source', 'copy.db', '--offline'])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert 'shared-memory exhaustion' in output.err
+    assert '53200' in output.err
+    assert 'private connection' not in output.err
+    assert output.out == ''
