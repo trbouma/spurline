@@ -3,12 +3,15 @@ from __future__ import annotations
 from typing import Any
 
 from .events import StoredEvent
-from stroma.event_algorithms import ALGORITHMS
+from stroma.event_algorithms import ALGORITHMS, select_algorithm
+from .namespaces import parse_author_reference, author_prefix, normalized_tag
 
 AUTHOR_LENGTHS = tuple(profile.public_bytes * 2 for profile in ALGORITHMS.values())
 
 
 def exact_key_length(key, value):
+    if key == 'authors':
+        return parse_author_reference(value) is not None
     return len(value) in (AUTHOR_LENGTHS if key == "authors" else (64,))
 
 
@@ -38,8 +41,12 @@ def validate_filter_bounds(filters: list[dict[str, Any]]) -> None:
 def matches_filter(event: StoredEvent, relay_filter: dict[str, Any]) -> bool:
     if "ids" in relay_filter and not _matches_prefixes(event.id, relay_filter["ids"]):
         return False
-    if "authors" in relay_filter and not _matches_prefixes(event.pubkey, relay_filter["authors"]):
-        return False
+    if "authors" in relay_filter:
+        profile = select_algorithm(event.pubkey, event.tags)
+        if not any(parse_author_reference(value) == (profile, event.pubkey)
+                   or (profile == 'schnorr' and author_prefix(value) and event.pubkey.startswith(value))
+                   for value in relay_filter['authors']):
+            return False
     if "kinds" in relay_filter and event.kind not in relay_filter["kinds"]:
         return False
     if "since" in relay_filter and event.created_at < relay_filter["since"]:
@@ -96,8 +103,9 @@ def _matches_prefixes(value: str, prefixes: list[str]) -> bool:
 
 
 def _matches_tag(event: StoredEvent, tag_name: str, values: list[str]) -> bool:
+    normalized = {normalized_tag(tag_name, value) for value in values}
     return any(
-        len(tag) >= 2 and tag[0] == tag_name and tag[1] in values
+        len(tag) >= 2 and tag[0] == tag_name and normalized_tag(tag_name, tag[1]) in normalized
         for tag in event.tags
     )
 

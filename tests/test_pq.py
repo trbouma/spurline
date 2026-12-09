@@ -75,7 +75,7 @@ def pq_event(key, backend, **changes):
 
 
 @pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
-def test_classical_witness_of_pq_subject(tmp_path, backend, key, mode):
+def test_classical_witness_of_pq_subject(tmp_path, backend, key, mode, storage_factory):
     settings = replace(settings_for(tmp_path), witness_enabled=True,
         witness_algorithm='classical', witness_clock_mode=mode,
         witness_clock_file=tmp_path / 'clock.json', pq_enabled=True,
@@ -86,7 +86,7 @@ def test_classical_witness_of_pq_subject(tmp_path, backend, key, mode):
         f'Spurline-Clock-Profile: {mode}-v1\n' if mode != 'bounded' else ''))
     authority = WitnessAuthorization(settings)
     authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[1415])))
-    store = EventStore(settings.database_path)
+    store = storage_factory().witness_store
     try:
         worker = AutomaticWitness(settings, store, pq_backend=backend)
         worker.clock.sample = lambda: (int(time.time() * 1000) + 3000, 10 if mode == 'bounded' else None)
@@ -231,17 +231,19 @@ def test_key_file_protection(tmp_path, backend):
 
 
 def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
+    from spurline.namespaces import author_reference
     monkeypatch.setattr('spurline.main.load_backend', lambda path: backend)
     settings = Settings(database_path=tmp_path / 'relay.db', pq_enabled=True, pq_liboqs_path=Path('/test'))
     data = pq_event(key, backend)
     with TestClient(create_app(settings)) as client:
         with client.websocket_connect('/') as ws:
-            ws.send_json(['REQ', 'live', {'authors': [key.public_key]}])
+            reference = author_reference(key.algorithm, key.public_key)
+            ws.send_json(['REQ', 'live', {'authors': [reference]}])
             assert ws.receive_json() == ['EOSE', 'live']
             ws.send_json(['EVENT', data])
             assert ws.receive_json()[2] is True
             assert ws.receive_json() == ['EVENT', 'live', data]
-            ws.send_json(['REQ', 'stored', {'authors': [key.public_key]}])
+            ws.send_json(['REQ', 'stored', {'authors': [reference]}])
             assert ws.receive_json() == ['EVENT', 'stored', data]
             assert ws.receive_json() == ['EOSE', 'stored']
             short_key = key.public_key[:64] if len(key.public_key) > 64 else ('0' if key.public_key[0] != '0' else '1') + key.public_key[1:]
@@ -253,7 +255,7 @@ def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
 
 @pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
 @pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
-def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, subject_kind=1415):
+def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, storage_factory, subject_kind=1415):
     path = tmp_path / 'witness.json'
     generate_witness_key(path, backend, algorithm=algorithm)
     key = load_witness_key(path, backend)
@@ -269,7 +271,7 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, su
     policy.write_text(text)
     authority = WitnessAuthorization(settings)
     authority.authorize(signed_authorization(authority.request(policy, valid_for=3600, kinds=[subject_kind])))
-    store = EventStore(settings.database_path)
+    store = storage_factory().witness_store
     worker = AutomaticWitness(settings, store, pq_backend=backend)
     worker.clock.sample = lambda: (int(time.time() * 1000) + 3000, 10 if mode == 'bounded' else None)
     try:
@@ -301,7 +303,7 @@ def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, su
         monkeypatch.setattr('spurline.main.load_backend', lambda path: backend)
         monkeypatch.setattr('spurline.automatic_witness.WitnessClock.sample', lambda self: worker.clock.sample())
         live = pq_event(key, backend, content='live-receipt', kind=subject_kind)
-        with TestClient(create_app(settings)) as client:
+        with TestClient(create_app(settings, store=storage_factory())) as client:
             with client.websocket_connect('/') as ws:
                 ws.send_json(['REQ', 'receipt', {'kinds': [1418], '#e': [live['id']]}])
                 assert ws.receive_json() == ['EOSE', 'receipt']

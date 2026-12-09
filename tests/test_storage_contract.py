@@ -2,15 +2,7 @@
 
 import asyncio
 
-import pytest
-
 from spurline.events import StoredEvent
-from spurline.storage import SQLiteStorage
-
-
-@pytest.fixture(params=[SQLiteStorage], ids=["sqlite"])
-def storage_factory(request, tmp_path):
-    return lambda: request.param(tmp_path / "contract.sqlite3")
 
 
 def test_storage_contract(storage_factory):

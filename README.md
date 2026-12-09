@@ -7,7 +7,7 @@ implements the core NIP-01 relay flow:
 - `EVENT` acceptance with canonical event ID checks and Schnorr signature verification.
 - `REQ` subscriptions with stored-event replay.
 - `CLOSE` subscription cleanup.
-- SQLite persistence.
+- PostgreSQL event storage, with SQLite retained for local development and existing deployments.
 - Live fan-out to matching subscriptions.
 
 ## Install
@@ -118,9 +118,9 @@ for setup, operator authorization, compatibility and security boundaries.
 
 The relay uses an async storage interface with SQLite as its default backend.
 See [Storage backends](docs/storage-backends.md) for query limits, failure handling,
-and the planned PostgreSQL extension path.
+and [PostgreSQL operation](docs/postgresql-operation.md) for deployment and cutover requirements.
 
-Relay queries apply author, kind, time, ID-prefix, and tag filters in SQLite
+Relay queries apply author, kind, time, ID-prefix, and tag filters in the selected backend
 before loading event content. Results remain bounded by the existing relay
 limit. Database reads and writes run in worker threads so they do not block
 the HTTP/WebSocket event loop.

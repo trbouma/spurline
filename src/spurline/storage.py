@@ -29,11 +29,36 @@ class EventStorage(Protocol):
         ...
 
 
+class WitnessStore(Protocol):
+    """Optional synchronous capability called by the witness worker in threads."""
+
+    def save(self, event: StoredEvent, *, witness_job=None, queue_limit=1000, completed=None) -> bool:
+        """Atomically persist the event with job acceptance or receipt completion."""
+        ...
+
+    def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]: ...
+
+    def witness_rows(self, digest=None):
+        """Return a job by digest, or bounded pending/unbroadcast durable work."""
+        ...
+
+    def witness_update(self, digest, *, unavailable=False) -> None:
+        """Mark pending work unavailable, or mark its receipt broadcast."""
+        ...
+
+    def close(self) -> None: ...
+
+
+class WitnessStorage(EventStorage, Protocol):
+    witness_store: WitnessStore
+
+
 class SQLiteStorage:
     """Keep synchronous SQLite work off the relay event loop."""
 
     def __init__(self, database_path: Path) -> None:
         self._store = EventStore(database_path)
+        self.witness_store = self._store
 
     async def save(self, event: StoredEvent) -> bool:
         try:

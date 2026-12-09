@@ -20,10 +20,9 @@ def event(number, timestamp, kind=30001, tags=None, pubkey="a" * 64):
 
 
 @pytest.mark.parametrize("kind", [0, 3, 10000, 19999, 30000, 39999])
-def test_replacement_storage_contract(tmp_path, kind):
+def test_replacement_storage_contract(storage_factory, kind):
     async def run():
-        path = tmp_path / "relay.db"
-        store = SQLiteStorage(path)
+        store = storage_factory()
         old, newest, late, tie = (event(1, 10, kind), event(4, 30, kind),
                                   event(2, 20, kind), event(3, 30, kind))
         try:
@@ -35,7 +34,7 @@ def test_replacement_storage_contract(tmp_path, kind):
             assert await store.query([{"until": 20}]) == []
         finally:
             await store.close()
-        store = SQLiteStorage(path)
+        store = storage_factory()
         try:
             assert await store.query([{}]) == [tie]
         finally:

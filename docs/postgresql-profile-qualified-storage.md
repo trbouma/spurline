@@ -3,6 +3,23 @@
 Status: design proposal, 9 December 2026. No PostgreSQL adapter, migration,
 database copy, or cutover is performed by this note. SQLite remains the default.
 
+## Implementation update
+
+The original proposal below records the design baseline, not the current feature
+status. PostgreSQL event storage and shared SQLite/PostgreSQL conformance tests
+are now implemented. See [PostgreSQL operation](postgresql-operation.md) for the
+actual schema, settings, and remaining cutover gates.
+
+The implementation uses a synchronous pooled store behind thread dispatch so the
+existing atomic witness engine works with either backend. Transaction advisory
+locks serialize digest buckets before full-value comparison, rather than using
+the bucket tables sketched below. Valid `p` references share the binary author
+dictionary; normalized `a` values use the binary value dictionary. Legacy Schnorr
+prefix matching remains available. Author/tag matching and deletion authority
+are now profile-qualified on both backends, with SQLite auxiliary-index backfill.
+No production snapshot has been imported or compared, and multi-process relay
+broadcast remains out of scope. Stock strfry is unchanged.
+
 ## Source and boundaries
 
 This design uses the **local, uncommitted** author-namespace and reference rules

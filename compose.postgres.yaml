@@ -1,0 +1,34 @@
+# Optional dedicated PostgreSQL server; not an automatic SQLite migration.
+services:
+  spurline:
+    networks: [default, database]
+    depends_on:
+      spurline-postgres:
+        condition: service_healthy
+  spurline-postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: spurline
+      POSTGRES_USER: spurline_admin
+      POSTGRES_PASSWORD: ${SPURLINE_POSTGRES_PASSWORD:?Set a dedicated database password}
+      POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
+    volumes:
+      - type: bind
+        source: ${SPURLINE_POSTGRES_DATA_DIR:?Set a separate empty PostgreSQL data directory}
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+    networks: [database]
+    shm_size: 128mb
+    stop_grace_period: 60s
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 12
+networks:
+  database:
+    internal: true

@@ -1,0 +1,39 @@
+name: Storage conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: spurline_test
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: spurline_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      SPURLINE_TEST_POSTGRES_URL: postgresql://spurline_test:test-only-password@127.0.0.1:5432/spurline_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install poetry
+      - run: poetry install --with dev --without docs
+      - name: Shared SQLite and PostgreSQL regression suite
+        run: poetry run pytest -q -o faulthandler_timeout=60

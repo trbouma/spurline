@@ -11,6 +11,7 @@ packages = [{ include = "spurline", from = "src" }]
 python = ">=3.11,<3.14"
 coincurve = ">=20.0.0"
 fastapi = ">=0.115.0"
+psycopg = { version = ">=3.2,<4", extras = ["binary", "pool"] }
 stroma-nostr = { git = "https://github.com/trbouma/stroma.git", branch = "main" }
 liboqs-python = { version = "==0.16.0.2", optional = true }
 uvicorn = { version = ">=0.32.0", extras = ["standard"] }

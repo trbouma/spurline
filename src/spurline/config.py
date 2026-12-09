@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .identity import fips_ipv6_address, service_npub
@@ -29,6 +29,10 @@ class Settings:
     host: str = "127.0.0.1"
     port: int = 8080
     database_path: Path = Path("spurline.sqlite3")
+    database_url: str | None = field(default=None, repr=False)
+    postgres_pool_size: int = 4
+    postgres_timeout_seconds: float = 5.0
+    postgres_statement_timeout_ms: int = 30000
     verify_signatures: bool = True
     public_url: str | None = None
     service_nsec: str | None = None
@@ -49,6 +53,12 @@ class Settings:
     verification_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:
+        if self.database_url and not self.database_url.startswith(('postgresql://', 'postgres://')):
+            raise ValueError('SPURLINE_DATABASE_URL must be a PostgreSQL connection URL')
+        if (type(self.postgres_pool_size) is not int or not 1 <= self.postgres_pool_size <= 64
+                or not math.isfinite(self.postgres_timeout_seconds) or self.postgres_timeout_seconds <= 0
+                or type(self.postgres_statement_timeout_ms) is not int or self.postgres_statement_timeout_ms < 1):
+            raise ValueError('PostgreSQL pool size must be 1..64; timeouts must be positive and finite')
         if self.witness_algorithm not in {'auto', 'classical', *ALGORITHMS}:
             raise ValueError('SPURLINE_WITNESS_ALGORITHM must be auto, classical, schnorr, or an exact PQ algorithm name')
         if (not isinstance(self.witness_kinds, tuple) or not self.witness_kinds
@@ -101,6 +111,10 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
+            database_url=os.getenv('SPURLINE_DATABASE_URL') or None,
+            postgres_pool_size=int(os.getenv('SPURLINE_POSTGRES_POOL_SIZE', '4')),
+            postgres_timeout_seconds=float(os.getenv('SPURLINE_POSTGRES_TIMEOUT_SECONDS', '5')),
+            postgres_statement_timeout_ms=int(os.getenv('SPURLINE_POSTGRES_STATEMENT_TIMEOUT_MS', '30000')),
             witness_algorithm=os.getenv('SPURLINE_WITNESS_ALGORITHM') or 'auto',
             witness_kinds=_witness_kinds(os.getenv('SPURLINE_WITNESS_KINDS', '1415,1416')),
             pq_enabled=_env_bool("SPURLINE_PQ_ENABLED", default=False),

@@ -17,7 +17,7 @@ from test_witness import signed_authorization
 
 
 @pytest.fixture
-def runtime(tmp_path, monkeypatch):
+def runtime(tmp_path, monkeypatch, storage_factory):
     clock = [1800000000.0]
     real_time, real_monotonic = time.time, time.monotonic
     wall_start, mono_start = real_time(), real_monotonic()
@@ -33,7 +33,7 @@ def runtime(tmp_path, monkeypatch):
     clock[0] += 2
     settings.witness_clock_file.write_text(json.dumps(dict(synchronized=True,
         checked_at_ms=int(clock[0]*1000), uncertainty_ms=10)))
-    store = EventStore(settings.database_path)
+    store = storage_factory().witness_store
     yield AutomaticWitness(settings, store), authority, clock
     store.close()
 

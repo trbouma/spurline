@@ -147,8 +147,8 @@ def test_narrowed_scope_invalidates_pending_job(runtime):
 
 
 @pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'SLH-DSA-SHA2-128f'])
-def test_pq_receipts_for_extended_kind(tmp_path, backend, monkeypatch, algorithm):
-    _pq_receipt_round_trip(tmp_path, backend, 'system', algorithm, monkeypatch, subject_kind=1417)
+def test_pq_receipts_for_extended_kind(tmp_path, backend, monkeypatch, algorithm, storage_factory):
+    _pq_receipt_round_trip(tmp_path, backend, 'system', algorithm, monkeypatch, storage_factory, subject_kind=1417)
 
 
 def test_homepage_distinguishes_local_and_signed_scope():

@@ -1,10 +1,13 @@
 # Storage backends
 
-Spurline uses SQLite for self-contained local deployments. The relay now calls
+Spurline supports PostgreSQL for production event storage and SQLite for
+self-contained development and existing installations. The relay calls
 the asynchronous `EventStorage` interface (`save`, `query`, and `close`).
 `SQLiteStorage` owns thread dispatch; the synchronous `EventStore` maintains the
-existing database format, indexes, and migrations. No data conversion or new
-configuration is required for this change.
+existing database format, indexes, and migrations. `PostgreSQLStorage` uses a
+bounded Psycopg connection pool with thread dispatch. Set `SPURLINE_DATABASE_URL`
+to select it; leaving the URL empty retains SQLite. This does not import data.
+See [PostgreSQL operation](postgresql-operation.md) before changing a deployment.
 
 Backend injection is available through `create_app(settings, store=backend)`.
 The application owns the injected backend and closes it at lifespan shutdown.
@@ -28,8 +31,9 @@ runs even when a handler fails unexpectedly.
 SQLite inserts the event, tag entries, replacement index, and deletion records in one transaction;
 failed writes roll back. Its single connection and lock still serialize database
 work. Moving that work to threads protects the event loop, but does not provide
-parallel database access. Filter limits bound request complexity, not execution
-time; query deadlines and bounded concurrency remain future work.
+parallel database access. PostgreSQL uses independent pooled connections, bounded
+pool acquisition, and a per-statement timeout. Filter limits bound request
+complexity; the statement timeout is not an overall request deadline.
 
 ## Replaceable events
 
@@ -43,8 +47,11 @@ normal queries return only the newest event for each replacement identity:
 
 Profile qualification follows the local NIP-PQ draft. Tagged and inferred
 ML-DSA-44 keys share an identity; a Schnorr key and an SLH-DSA key with identical
-bytes do not. This does not yet implement profile-qualified author/tag filtering
-or deletion authority; those remain part of the PostgreSQL namespace work.
+bytes do not. Both backends now use profile-qualified author filtering, `p`/`a`
+reference matching, and deletion authority. Bare 32-byte keys mean Schnorr;
+other algorithms use `ALGORITHM~fullhexkey`, with the legacy bare ML-DSA-44 key
+accepted as an alias. Short author prefixes match Schnorr only. SQLite backfills
+auxiliary matching indexes on upgrade; original signed fields are not rewritten.
 
 All original signed events remain stored unchanged. Replacement selection is
 global within a slot, before request filtering and limits: an old version does
@@ -140,18 +147,23 @@ health and logs. Reconcile the source wallet before repeating funded Acorn tests
 
 ## PostgreSQL path
 
-The [profile-qualified PostgreSQL storage design](postgresql-profile-qualified-storage.md)
-proposes binary author dictionaries, compact event/reference indexes, and a
-SQLite-copy migration test plan. It follows the local uncommitted NIP-PQ author
-namespace draft, distinguishes current SQLite parity from intentional semantic
-changes, and leaves automatic witness persistence as a cutover prerequisite.
+The implemented backend uses binary author dictionaries and compact event and
+reference indexes. Hashes select candidates; full values establish equality.
+It supports atomic event/witness-job acceptance and receipt completion using the
+same witness engine as SQLite. A synchronous pool behind thread dispatch preserves
+that atomic interface without blocking the event loop.
 
-PostgreSQL is planned, not implemented. A backend should use an async connection
-pool, its own schema migrations and indexes, atomic writes, and the same filter
-and deletion semantics. Extend `tests/test_storage_contract.py` with a PostgreSQL
-factory and run the shared contract against both backends. Production configuration,
-pool lifecycle, SQLite data import, load tests, and execution deadlines must be
-implemented before enabling it for deployments.
+Shared conformance tests cover filtering, replacement, deletion, replay, and
+witness persistence on both backends. PostgreSQL-specific tests cover concurrent
+publication, digest collisions, rollback, and statement timeout recovery. A
+synthetic SQLite backup is replayed twice and compared with PostgreSQL, including
+preserved signed bodies. This is not a completed migration of the deployed relay.
+
+The [original design and migration test plan](postgresql-profile-qualified-storage.md)
+remain useful for production cutover: an operator-facing importer, a comparison
+against a copy of real data, and representative load tests are still required.
+Do not point an existing deployment at an empty PostgreSQL database expecting
+its SQLite records and witness jobs to appear there.
 
 Multiple relay processes also need shared event notifications. The current
 broadcast mechanism only reaches clients in the process that receives an event;

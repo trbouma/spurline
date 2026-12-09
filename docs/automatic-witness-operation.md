@@ -2,7 +2,9 @@
 
 Spurline can issue experimental kind 1418 observation receipts for independently
 verified events of configured, operator-authorized kinds. The default subject
-kinds remain 1415 and 1416. This is opt-in and currently SQLite-only.
+kinds remain 1415 and 1416. This is opt-in and supports both SQLite and PostgreSQL
+event storage in a single relay process. See [PostgreSQL operation](postgresql-operation.md)
+before changing an existing deployment.
 Receipts are published to the local relay and its live subscribers. External
 receipt fan-out and historical backfill are not implemented.
 
@@ -198,6 +200,7 @@ commissioning chain, full authorization lifecycle, policy and recognized
 operator. Finding a receipt does not make its timestamp trusted or satisfy
 OpenETR's core ruleset automatically.
 
-Back up both SQLite databases and the identity sentinel consistently. Stopping
+Back up event/witness storage (SQLite or PostgreSQL), the separate SQLite
+administrative database, key files, and identity sentinel consistently. Stopping
 the worker does not undo published receipts. Normal relay deletion semantics
 have not changed; append-only evidence retention remains a separate policy.

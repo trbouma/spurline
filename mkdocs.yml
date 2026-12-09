@@ -44,6 +44,7 @@ nav:
       - Operational Receipt Profile v2: observation-receipt-v2.md
       - Finding OpenETR Witness Records: openetr-witness-records.md
   - Operate Spurline:
+      - PostgreSQL Operation: postgresql-operation.md
       - Service Commissioning: service-commissioning.md
       - Witness Operator Runbook: witness-operator-runbook.md
       - Operator Signing CLI: operator-signing.md

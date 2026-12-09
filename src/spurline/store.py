@@ -11,6 +11,8 @@ from typing import Any
 from .events import StoredEvent
 from .filters import exact_key_length, filter_limit, validate_filter_bounds
 from .replacement import replacement_key
+from .namespaces import author_reference, parse_author_reference, author_prefix, normalized_tag
+from stroma.event_algorithms import select_algorithm
 
 logger = logging.getLogger("uvicorn.error.storage")
 
@@ -61,6 +63,7 @@ class EventStore:
             if cursor.rowcount > 0:
                 self._index_tags(event.id, event.tags)
                 self._index_replacement(event)
+                self._index_namespace(event)
             if event.kind == 5:
                 self._record_deletions(event)
             if completed is not None:
@@ -90,7 +93,9 @@ class EventStore:
         matches: dict[str, StoredEvent] = {}
         with self.lock:
             for relay_filter in filters:
-                clauses = ["NOT EXISTS (SELECT 1 FROM deletions d WHERE d.event_id = events.id AND d.deleted_by = events.pubkey)"]
+                clauses = ["""NOT EXISTS (SELECT 1 FROM profiled_deletions d
+                    JOIN event_authors a ON a.event_id=events.id
+                    WHERE d.event_id=events.id AND d.author=a.author)"""]
                 # Compare against all versions, including deleted winners, so old
                 # state cannot resurface through a restrictive filter or deletion.
                 clauses.append("""NOT EXISTS (
@@ -103,7 +108,19 @@ class EventStore:
                            (newer.created_at = current.created_at AND newer.event_id < current.event_id))
                 )""")
                 parameters: list[Any] = []
-                for key, column in (("ids", "id"), ("authors", "pubkey")):
+                if 'authors' in relay_filter:
+                    conditions = []
+                    for value in relay_filter['authors']:
+                        reference = parse_author_reference(value)
+                        if reference:
+                            conditions.append('author = ?')
+                            parameters.append(author_reference(*reference))
+                        elif author_prefix(value):
+                            conditions.append("(profile='schnorr' AND author >= ? AND author < ?)")
+                            parameters.extend([value, value + '\U0010ffff'])
+                    clauses.append('id IN (SELECT event_id FROM event_authors WHERE ' +
+                                   (' OR '.join(conditions) or '0') + ')')
+                for key, column in (("ids", "id"),):
                     if key not in relay_filter:
                         continue
                     prefixes = relay_filter[key]
@@ -129,8 +146,8 @@ class EventStore:
                         parameters.append(relay_filter[key])
                 for key, values in relay_filter.items():
                     if key.startswith("#"):
-                        clauses.append("id IN (SELECT event_id FROM event_tags WHERE name = ? AND value IN (" + ",".join("?" for _ in values) + "))")
-                        parameters.extend([key[1:], *values])
+                        clauses.append("id IN (SELECT event_id FROM matched_tags WHERE name = ? AND value IN (" + ",".join("?" for _ in values) + "))")
+                        parameters.extend([key[1:], *(normalized_tag(key[1:], value) for value in values)])
                 rows = self.connection.execute(
                     "SELECT raw_json FROM events WHERE " + " AND ".join(clauses)
                     + " ORDER BY created_at DESC, id ASC LIMIT ?",
@@ -154,6 +171,17 @@ class EventStore:
             "INSERT OR IGNORE INTO event_tags (event_id, name, value) VALUES (?, ?, ?)",
             [(event_id, tag[0], tag[1]) for tag in tags if len(tag) >= 2],
         )
+
+    def _index_namespace(self, event):
+        profile = select_algorithm(event.pubkey, event.tags)
+        author = author_reference(profile, event.pubkey)
+        self.connection.execute('INSERT INTO event_authors VALUES (?, ?, ?)', (event.id, profile, author))
+        self.connection.executemany('INSERT OR IGNORE INTO matched_tags VALUES (?, ?, ?)',
+            [(event.id, tag[0], normalized_tag(tag[0], tag[1])) for tag in event.tags if len(tag) >= 2])
+        if event.kind == 5:
+            for tag in event.tags:
+                if len(tag) >= 2 and tag[0] == 'e' and _is_lower_hex(tag[1], 64) and tag[1] != event.id:
+                    self.connection.execute('INSERT OR IGNORE INTO profiled_deletions VALUES (?, ?)', (tag[1], author))
 
     def _migrate(self) -> None:
         started = time.monotonic()
@@ -279,6 +307,17 @@ class EventStore:
                 ):
                     self._migration_index(name, definition)
                 self._migration_stage = "commit"
+                namespace_exists = self.connection.execute("SELECT 1 FROM sqlite_master WHERE name='event_authors'").fetchone()
+                self.connection.execute('CREATE TABLE IF NOT EXISTS event_authors (event_id TEXT PRIMARY KEY, profile TEXT NOT NULL, author TEXT NOT NULL)')
+                self.connection.execute('CREATE INDEX IF NOT EXISTS idx_event_authors ON event_authors(author, event_id)')
+                self.connection.execute('CREATE TABLE IF NOT EXISTS matched_tags (event_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(name, value, event_id))')
+                self.connection.execute('CREATE TABLE IF NOT EXISTS profiled_deletions (event_id TEXT NOT NULL, author TEXT NOT NULL, PRIMARY KEY(event_id, author))')
+                if not namespace_exists:
+                    self._migration_stage = 'profile-qualified author and tag backfill'
+                    logger.info('SQLite migration backfilling profile-qualified matching')
+                    for row in self.connection.execute('SELECT raw_json FROM events'):
+                        self._index_namespace(StoredEvent.from_dict(json.loads(row['raw_json'])))
+                self._migration_stage = 'commit'
                 logger.info("SQLite migration committing")
             self.connection.commit()
 

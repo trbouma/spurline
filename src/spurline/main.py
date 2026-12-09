@@ -217,19 +217,27 @@ class RelayService:
 def create_app(settings: Settings | None = None, *, store: EventStorage | None = None) -> FastAPI:
     configured = settings or Settings.from_env()
     pq_backend = load_backend(configured.pq_liboqs_path) if configured.pq_enabled else None
-    store = store if store is not None else SQLiteStorage(configured.database_path)
+    if store is None:
+        if configured.database_url:
+            from .postgres import PostgreSQLStorage
+            store = PostgreSQLStorage(configured.database_url,
+                pool_size=configured.postgres_pool_size, timeout=configured.postgres_timeout_seconds,
+                statement_timeout_ms=configured.postgres_statement_timeout_ms)
+        else:
+            store = SQLiteStorage(configured.database_path)
     relay = RelayService(store, verify_signatures=configured.verify_signatures, pq_backend=pq_backend,
                          max_message_bytes=configured.max_message_bytes,
                          verification_concurrency=configured.verification_concurrency,
                          verification_queue_limit=configured.verification_queue_limit,
                          verification_wait_seconds=configured.verification_wait_seconds)
     if configured.witness_enabled:
-        if not isinstance(store, SQLiteStorage):
-            raise ValueError("automatic witnessing currently requires SQLiteStorage")
+        witness_store = getattr(store, 'witness_store', None)
+        if witness_store is None:
+            raise ValueError("automatic witnessing requires a witness-capable storage backend")
         try:
-            relay.witness = AutomaticWitness(configured, store._store, pq_backend=pq_backend)
+            relay.witness = AutomaticWitness(configured, witness_store, pq_backend=pq_backend)
         except Exception:
-            store._store.close()
+            witness_store.close()
             raise
 
     @asynccontextmanager

@@ -9,6 +9,10 @@ Spurline ships with a production-oriented container build for AMD64 and ARM64.
 It runs as an unprivileged user, stores its SQLite database in `/data`, and
 serves Nostr WebSocket traffic and HTTP probes on port `8080`.
 
+For PostgreSQL event storage, see [PostgreSQL operation](postgresql-operation.md)
+and the optional `compose.postgres.yaml` overlay. `/data` still holds service
+identity and administrative state; selecting PostgreSQL does not migrate events.
+
 This guide describes a standalone Spurline instance. When Spurline is part of
 a Mainstay instance, Mainstay owns its configuration, data path, start, update,
 and recovery lifecycle; operate it from the Mainstay deployment directory.
@@ -158,7 +162,7 @@ Tagged releases also receive their Git tag as an image tag. The build targets
 
 ## Operational boundaries
 
-Run one Spurline process against each SQLite database. Live WebSocket
+Run one Spurline process with either database backend for now. Live WebSocket
 subscriptions are held in process memory, so adding Uvicorn workers would
 partition connected clients and event fan-out. Future horizontal scaling
 requires an explicit shared coordination design rather than a worker-count
