@@ -59,6 +59,38 @@ deployment, and allow time for the first-start scan. No signed event is rewritte
 or re-witnessed. If historical replacement metadata cannot be interpreted,
 startup fails rather than silently assigning a different author identity.
 
+### Docker migration progress and temporary space
+
+Compose defaults `/tmp` to a 1 GB tmpfs ceiling, configurable in `.env`:
+
+```dotenv
+SPURLINE_TMPFS_SIZE=1g
+```
+
+This is not preallocated memory. Usage consumes RAM/swap and counts toward any
+container memory limit. Large SQLite index builds may need more temporary space;
+1 GB is not a guarantee for every database. Free space on `/data` does not mean
+the separate `/tmp` filesystem has space. Changing this setting requires container
+recreation, not an image rebuild. Keep deployment-specific values in `.env`
+rather than modifying the tracked Compose file.
+
+Follow startup with `docker compose logs -f --tail=100 spurline`. Logs identify
+backfills and index builds, include elapsed time, and report activity roughly
+every 15 seconds while SQLite executes enough instructions. This is an activity
+signal, not a percentage or completion estimate; a blocked disk operation may
+delay updates. Existing indexes are skipped on subsequent starts. Completion
+is logged only after the migration commits.
+
+The relay does not listen until startup finishes. Health checks can therefore
+report unhealthy during a long migration. A refresh readiness failure does not
+necessarily mean migration failed: inspect logs before restarting. Use
+`docker stats --no-stream spurline` and `docker exec spurline df -h /tmp /data`
+to inspect activity and free space. Do not delete database, WAL, or SHM files.
+
+Check the actual deployed storage with `docker volume inspect spurline-data`.
+An existing named volume retains its bind options even if `SPURLINE_DATA_DIR`
+changes; changing that environment variable does not relocate the database.
+
 Kinds 1415-1418 remain regular events: distinct records and witness receipts are
 not collapsed. This change does not add address-target deletion, change ephemeral
 event storage, or change the merged-limit rule. PostgreSQL implementations must

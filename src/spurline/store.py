@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from .events import StoredEvent
 from .filters import exact_key_length, filter_limit, validate_filter_bounds
 from .replacement import replacement_key
+
+logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
@@ -152,6 +156,47 @@ class EventStore:
         )
 
     def _migrate(self) -> None:
+        started = time.monotonic()
+        last_report = started
+        self._migration_stage = "schema and base indexes"
+        logger.info("SQLite migration starting; relay will listen after startup completes")
+
+        def progress() -> int:
+            nonlocal last_report
+            now = time.monotonic()
+            if now - last_report >= 15:
+                logger.info("SQLite migration working: %s (%.1fs elapsed)",
+                            self._migration_stage, now - started)
+                last_report = now
+            return 0
+
+        self.connection.set_progress_handler(progress, 100000)
+        try:
+            self._migrate_schema()
+        except Exception:
+            logger.exception("SQLite migration failed during %s after %.1fs; "
+                             "if disk is full, check database storage AND temporary space "
+                             "(Docker /tmp: SPURLINE_TMPFS_SIZE)",
+                             self._migration_stage, time.monotonic() - started)
+            raise
+        finally:
+            self.connection.set_progress_handler(None, 0)
+        logger.info("SQLite migration complete (%.1fs); schema and indexes ready",
+                    time.monotonic() - started)
+
+    def _migration_index(self, name: str, definition: str) -> None:
+        if self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", (name,)
+        ).fetchone():
+            return
+        self._migration_stage = f"index {name}"
+        started = time.monotonic()
+        logger.info("SQLite migration building %s", name)
+        self.connection.execute(f"CREATE INDEX {name} ON {definition}")
+        logger.info("SQLite migration built %s (%.1fs; awaiting commit)",
+                    name, time.monotonic() - started)
+
+    def _migrate_schema(self) -> None:
         with self.lock:
             self.connection.executescript(
                 """
@@ -199,6 +244,8 @@ class EventStore:
                     "CREATE TABLE IF NOT EXISTS event_tags (event_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (name, value, event_id))"
                 )
                 if not exists:
+                    self._migration_stage = "tag backfill"
+                    logger.info("SQLite migration backfilling tag index")
                     for row in self.connection.execute("SELECT id, tags_json FROM events"):
                         self._index_tags(row["id"], json.loads(row["tags_json"]))
                 replacements_exist = self.connection.execute(
@@ -208,19 +255,31 @@ class EventStore:
                     event_id TEXT PRIMARY KEY, profile TEXT NOT NULL, pubkey TEXT NOT NULL,
                     kind INTEGER NOT NULL, discriminator TEXT NOT NULL, created_at INTEGER NOT NULL
                 )""")
-                self.connection.execute("""CREATE INDEX IF NOT EXISTS idx_replacement_slot
-                    ON event_replacements(profile, pubkey, kind, discriminator, created_at DESC, event_id ASC)""")
+                self._migration_index("idx_replacement_slot",
+                    "event_replacements(profile, pubkey, kind, discriminator, created_at DESC, event_id ASC)")
                 if not replacements_exist:
+                    self._migration_stage = "replacement backfill"
+                    logger.info("SQLite migration backfilling replacement index")
+                    count = 0
                     for row in self.connection.execute("""SELECT raw_json FROM events
                         WHERE kind IN (0, 3) OR kind >= 10000 AND kind < 20000
                            OR kind >= 30000 AND kind < 40000"""):
                         self._index_replacement(StoredEvent.from_dict(json.loads(row["raw_json"])))
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_nip01_order ON events(created_at DESC, id ASC)")
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_nip01_order ON events(kind, created_at DESC, id ASC)")
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_author_nip01_order ON events(pubkey, created_at DESC, id ASC)")
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_order ON events(created_at DESC, id DESC)")
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_kind_order ON events(kind, created_at DESC, id DESC)")
-                self.connection.execute("CREATE INDEX IF NOT EXISTS idx_events_author_order ON events(pubkey, created_at DESC, id DESC)")
+                        count += 1
+                        if count % 10000 == 0:
+                            logger.info("SQLite replacement backfill: %d events indexed", count)
+                    logger.info("SQLite replacement backfill finished: %d events (awaiting commit)", count)
+                for name, definition in (
+                    ("idx_events_nip01_order", "events(created_at DESC, id ASC)"),
+                    ("idx_events_kind_nip01_order", "events(kind, created_at DESC, id ASC)"),
+                    ("idx_events_author_nip01_order", "events(pubkey, created_at DESC, id ASC)"),
+                    ("idx_events_order", "events(created_at DESC, id DESC)"),
+                    ("idx_events_kind_order", "events(kind, created_at DESC, id DESC)"),
+                    ("idx_events_author_order", "events(pubkey, created_at DESC, id DESC)"),
+                ):
+                    self._migration_index(name, definition)
+                self._migration_stage = "commit"
+                logger.info("SQLite migration committing")
             self.connection.commit()
 
     def _record_deletions(self, event: StoredEvent) -> None:

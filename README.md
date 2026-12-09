@@ -84,6 +84,12 @@ poetry run pytest
 
 ## Docker
 
+SQLite migrations log startup progress before the relay starts listening.
+Compose gives `/tmp` a configurable 1 GB ceiling (`SPURLINE_TMPFS_SIZE=1g` in
+`.env`) for temporary index-build files. This consumes RAM/swap as used, not in
+advance. See [migration progress and temporary space](docs/storage-backends.md#docker-migration-progress-and-temporary-space)
+before upgrading a large database; health checks can fail while migration runs.
+
 Build and run Spurline with a persistent SQLite volume:
 
 ```bash

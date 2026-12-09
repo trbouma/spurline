@@ -35,7 +35,7 @@ services:
       - spurline-data:/data
     read_only: true
     tmpfs:
-      - /tmp:size=16m,mode=1777
+      - /tmp:size=${SPURLINE_TMPFS_SIZE:-1g},mode=1777
     cap_drop:
       - ALL
     security_opt:
