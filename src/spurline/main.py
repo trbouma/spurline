@@ -21,7 +21,7 @@ from .identity import bind_service_identity
 from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
 from .automatic_witness import AutomaticWitness
-from .storage import EventStorage, SQLiteStorage, StorageError
+from .storage import EventStorage, SQLiteStorage, StorageError, EventCountCache
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 from .replacement import is_replaceable
 
@@ -267,6 +267,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     app.state.settings = configured
     app.state.store = store
     app.state.relay = relay
+    event_count = EventCountCache(store)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -298,6 +299,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             return HTMLResponse(
                 render_homepage(
                     version=__version__,
+                    stored_events=await event_count.get(),
                     relay_url=info["relay"]["websocket_url"],
                     verify_signatures=configured.verify_signatures,
                     supported_nips=info["supported_nips"],

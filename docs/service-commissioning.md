@@ -30,6 +30,12 @@ the setup process, and witness authorization remains a separate approval.
 
 ## Public home page
 
+**Relay details** includes **Stored events**, formatted with thousands separators.
+This is the total retained event count, including history hidden by replacement
+and deletion rules, refreshed on demand at most once per minute. If counting fails,
+the page shows **Unavailable**. This operational metric does not indicate operator
+authorization or witness validity. See [Storage backends](storage-backends.md).
+
 The **Post-quantum capabilities** section distinguishes PQ event verification from
 PQ witness receipt issuance. Verification requires the PQ backend and signature
 verification to be enabled. Issuance additionally requires a loaded signing key,

@@ -79,6 +79,11 @@ def storage_errors(method):
 
 
 class PostgreSQLEventStore:
+    @storage_errors
+    def count_events(self) -> int:
+        with self.pool.connection() as db:
+            return db.execute('SELECT count(*) AS n FROM sp_events').fetchone()['n']
+
     def __init__(self, url, *, pool_size=4, timeout=5, statement_timeout_ms=30000, initialize=True):
         def configure(conn):
             conn.execute("SELECT set_config('statement_timeout', %s, false)", (str(statement_timeout_ms),))
@@ -301,6 +306,9 @@ class PostgreSQLEventStore:
 
 
 class PostgreSQLStorage:
+    async def count_events(self) -> int:
+        return await self._call(self._store.count_events)
+
     def __init__(self, url, **options):
         self._store = PostgreSQLEventStore(url, **options)
         self.witness_store = self._store

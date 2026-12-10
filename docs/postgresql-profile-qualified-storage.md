@@ -17,13 +17,22 @@ the bucket tables sketched below. Valid `p` references share the binary author
 dictionary; normalized `a` values use the binary value dictionary. Legacy Schnorr
 prefix matching remains available. Author/tag matching and deletion authority
 are now profile-qualified on both backends, with SQLite auxiliary-index backfill.
-No production snapshot has been imported or compared, and multi-process relay
-broadcast remains out of scope. Stock strfry is unchanged.
+The deployed relay completed its PostgreSQL cutover on 9 December 2026, with
+2,098,831 events and 10 witness jobs imported and compared successfully.
+Multi-process relay broadcast remains out of scope. Stock strfry is unchanged.
 
 An [offline snapshot/import/comparison CLI](sqlite-postgresql-migration.md) now
 implements the migration path. It preserves exact event and witness-job payloads,
 checks signatures, and commits only after comparison succeeds. The snapshot and
-test evidence described below must still be collected for the deployed relay.
+test evidence for this cutover is summarized in the
+[migration milestone](sqlite-postgresql-migration.md#deployed-cutover-milestone).
+Future deployments must collect their own evidence.
+
+The dashboard now exposes a cached exact retained-event count through
+`EventStorage.count_events`; it includes hidden history rather than applying
+query visibility rules. See [Storage backends](storage-backends.md) for refresh,
+failure and performance semantics. It does not alter signed events or add a
+counter to the profile-qualified schema.
 
 ## Source and boundaries
 

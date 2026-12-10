@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -16,6 +17,10 @@ class StorageError(Exception):
 
 
 class EventStorage(Protocol):
+    async def count_events(self) -> int:
+        """Count all stored events, including hidden historical records."""
+        ...
+
     async def save(self, event: StoredEvent) -> bool:
         """Commit an event and its tags/deletions atomically; False for duplicates."""
         ...
@@ -74,3 +79,30 @@ class SQLiteStorage:
 
     async def close(self) -> None:
         await asyncio.to_thread(self._store.close)
+
+    async def count_events(self) -> int:
+        try:
+            return await asyncio.to_thread(self._store.count_events)
+        except sqlite3.Error as exc:
+            raise StorageError('SQLite count failed') from exc
+
+
+class EventCountCache:
+    """Coalesce dashboard counts, including failures, for one minute."""
+
+    def __init__(self, store):
+        self.store = store
+        self.lock = asyncio.Lock()
+        self.expires = 0.0
+        self.value = None
+
+    async def get(self):
+        async with self.lock:
+            if time.monotonic() >= self.expires:
+                try:
+                    count = getattr(self.store, 'count_events', None)
+                    self.value = await count() if count else None
+                except StorageError:
+                    self.value = None
+                self.expires = time.monotonic() + 60
+            return self.value

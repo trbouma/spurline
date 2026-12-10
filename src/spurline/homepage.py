@@ -175,6 +175,7 @@ def render_homepage(
     witness_kinds: tuple[int, ...] | None = None,
     witness_algorithm: str | None = None,
     configured_witness_algorithm: str = 'auto',
+    stored_events: int | None = None,
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -530,6 +531,7 @@ def render_homepage(
         <dl>
           <div class="row"><dt>Status</dt><dd>Online</dd></div>
           <div class="row"><dt>Protocol</dt><dd>Nostr over WebSockets</dd></div>
+          <div class="row"><dt>Stored events</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
           <div class="row"><dt>Supported NIPs</dt><dd>{values['supported_nips']}</dd></div>
           <div class="row"><dt>Signatures</dt><dd>{values['signature_status']}</dd></div>
           <div class="row"><dt>Service identity</dt><dd><code>{values['service_npub']}</code></dd></div>
@@ -546,7 +548,7 @@ def render_homepage(
           <li>Stored event replay</li>
           <li>Live subscription fan-out</li>
           <li>NIP-01 filter matching</li>
-          <li>Durable SQLite storage</li>
+          <li>Durable event storage</li>
           <li>Local continuity</li>
         </ul>
       </section>

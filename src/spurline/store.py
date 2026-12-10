@@ -18,6 +18,10 @@ logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
+    def count_events(self) -> int:
+        with self.lock:
+            return self.connection.execute('SELECT count(*) FROM events').fetchone()[0]
+
     def __init__(self, database_path: Path, *, read_only=False) -> None:
         self.database_path = database_path
         if read_only:

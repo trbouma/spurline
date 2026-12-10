@@ -2,7 +2,7 @@
 
 Spurline supports PostgreSQL for production event storage and SQLite for
 self-contained development and existing installations. The relay calls
-the asynchronous `EventStorage` interface (`save`, `query`, and `close`).
+the asynchronous `EventStorage` interface (`save`, `query`, `count_events`, and `close`).
 `SQLiteStorage` owns thread dispatch; the synchronous `EventStore` maintains the
 existing database format, indexes, and migrations. `PostgreSQLStorage` uses a
 bounded Psycopg connection pool with thread dispatch. Set `SPURLINE_DATABASE_URL`
@@ -34,6 +34,23 @@ work. Moving that work to threads protects the event loop, but does not provide
 parallel database access. PostgreSQL uses independent pooled connections, bounded
 pool acquisition, and a per-statement timeout. Filter limits bound request
 complexity; the statement timeout is not an overall request deadline.
+
+## Stored event count
+
+The dashboard's **Stored events** value is an exact row count at the time of its
+last refresh, cached per relay process for 60 seconds. It includes retained
+replacement history, deletion-hidden records, and witness receipts. It is not a
+count of visible query results, unique authors, or witness jobs. Duplicate event
+publications do not increase it.
+
+Counting runs through the async storage boundary with thread dispatch. Concurrent
+HTML requests share a single refresh; failures are also cached and display
+**Unavailable**, never a misleading zero. JSON relay-info and health requests do
+not trigger counts. PostgreSQL counting uses the existing pool and statement
+timeout; an exact count still scans database entries and is not constant-time.
+SQLite uses its existing connection lock. The first HTML request after expiry
+waits for the count. This is a modest dashboard metric, not a replacement for
+database monitoring; a background-maintained counter may be needed at larger scale.
 
 ## Replaceable events
 

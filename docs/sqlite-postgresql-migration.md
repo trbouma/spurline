@@ -142,6 +142,32 @@ Run only one relay process; PostgreSQL does not yet provide cross-process live
 subscription fan-out. Database migration does not require a new witness grant if
 the service identity, signing key, policy and authorization scope remain unchanged.
 
+## Deployed cutover milestone
+
+On 9 December 2026, the operator reported a successful import and PostgreSQL
+cutover for `spurline.safebox.dev`. The relay had remained stopped since snapshot
+creation. The import report returned `status: matched` and `action: imported`:
+
+- 2,098,831 signed event bodies and 10 witness jobs checked.
+- All event/tag/reference/replacement/deletion indexes and ID visibility checked.
+- 738 filter cases across 100 sampled events matched.
+- Source digest: `bbc1393914a6a558b11e82fa3cbe726ecbdbe919f6609d95933fe7491e268fb1`.
+- Integrity 784.699s; fingerprinting 610.879s; import 2551.614s;
+  comparison 4785.869s (about 2 hours 26 minutes total across these phases).
+
+The import's full comparison completed before commit. A separate post-import
+comparison was not reported as completed for this cutover. Acorn's remote record
+lifecycle passed, and the operator confirmed OakGate payments working after
+unlocking the mint's LND backend. The remote PQ test passed in 1.31 seconds:
+ML-DSA-44 event `6b39f6c605b3533a28ff7e330f73afa33f73b042842ec58ac39c6f16c367636f`
+was accepted and retrieved, and PQ witness receipt
+`d217dead02d0649bc30d98a4bb29daf202181c401589a20d5de2b36adc443b7a`
+was issued and verified against the advertised signed authorization.
+
+These are functional cutover checks, not a sustained-load benchmark or proof of
+disaster recovery. Retain the snapshot and reports; tested PostgreSQL backups,
+restore drills, monitoring and load testing remain operational follow-up work.
+
 ## Witness continuity and rollback
 
 The administrative authorization database is **not** imported into PostgreSQL.
