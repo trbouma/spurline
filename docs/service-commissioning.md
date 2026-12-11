@@ -32,8 +32,11 @@ the setup process, and witness authorization remains a separate approval.
 
 **Relay details** includes **Stored events**, formatted with thousands separators.
 This is the total retained event count, including history hidden by replacement
-and deletion rules, refreshed on demand at most once per minute. If counting fails,
-the page shows **Unavailable**. This operational metric does not indicate operator
+and deletion rules, drawn from the saved hourly statistics summary (daily is
+configurable). **Statistics updated** shows the collection time; the linked
+[Statistics page](statistics.md) includes a kind distribution and marks overdue
+results. Failed refreshes retain the previous summary; without any summary the
+page shows **Unavailable**. This operational metric does not indicate operator
 authorization or witness validity. See [Storage backends](storage-backends.md).
 
 The **Post-quantum capabilities** section distinguishes PQ event verification from

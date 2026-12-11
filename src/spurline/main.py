@@ -21,7 +21,8 @@ from .identity import bind_service_identity
 from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
 from .automatic_witness import AutomaticWitness
-from .storage import EventStorage, SQLiteStorage, StorageError, EventCountCache
+from .storage import EventStorage, SQLiteStorage, StorageError
+from .statistics import StatisticsWorker, render_statistics, updated_label
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 from .replacement import is_replaceable
 
@@ -243,6 +244,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         worker = None
+        statistics_task = None
         try:
             bind_service_identity(
                 configured.database_path, npub=configured.service_npub
@@ -251,8 +253,12 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             await asyncio.to_thread(WitnessAuthorization(configured).show)
             if relay.witness:
                 worker = asyncio.create_task(relay.witness.run(relay.broadcast))
+            statistics_task = asyncio.create_task(statistics.run())
             yield
         finally:
+            statistics.stopping.set()
+            if statistics_task:
+                await statistics_task
             if worker:
                 relay.witness.stopping.set()
                 await worker
@@ -267,7 +273,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     app.state.settings = configured
     app.state.store = store
     app.state.relay = relay
-    event_count = EventCountCache(store)
+    statistics = StatisticsWorker(store, configured.statistics_interval_seconds, configured.statistics_timeout_seconds)
+    app.state.statistics = statistics
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -299,7 +306,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             return HTMLResponse(
                 render_homepage(
                     version=__version__,
-                    stored_events=await event_count.get(),
+                    stored_events=statistics.snapshot['total'] if statistics.snapshot else None,
+                    statistics_updated=updated_label(statistics.snapshot),
                     relay_url=info["relay"]["websocket_url"],
                     verify_signatures=configured.verify_signatures,
                     supported_nips=info["supported_nips"],
@@ -324,6 +332,10 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                 )
             )
         return info
+
+    @app.get("/statistics", response_class=HTMLResponse)
+    async def statistics_page():
+        return render_statistics(statistics.snapshot, configured.statistics_interval_seconds)
 
     @app.get("/health")
     async def health():

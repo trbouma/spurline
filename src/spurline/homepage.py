@@ -176,6 +176,7 @@ def render_homepage(
     witness_algorithm: str | None = None,
     configured_witness_algorithm: str = 'auto',
     stored_events: int | None = None,
+    statistics_updated: str = 'Awaiting first summary',
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -532,6 +533,7 @@ def render_homepage(
           <div class="row"><dt>Status</dt><dd>Online</dd></div>
           <div class="row"><dt>Protocol</dt><dd>Nostr over WebSockets</dd></div>
           <div class="row"><dt>Stored events</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
+          <div class="row"><dt>Statistics updated</dt><dd>{escape(statistics_updated)}</dd></div>
           <div class="row"><dt>Supported NIPs</dt><dd>{values['supported_nips']}</dd></div>
           <div class="row"><dt>Signatures</dt><dd>{values['signature_status']}</dd></div>
           <div class="row"><dt>Service identity</dt><dd><code>{values['service_npub']}</code></dd></div>
@@ -564,6 +566,7 @@ def render_homepage(
     <nav class="links" aria-label="Relay resources">
       <a href="info">Relay information</a>
       <a href="health">Health</a>
+      <a href="statistics">Statistics</a>
       <a href="https://trbouma.github.io/spurline/">Docs</a>
       <span class="version">Spurline {values['version']}</span>
     </nav>

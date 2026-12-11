@@ -2,7 +2,8 @@
 
 Spurline supports PostgreSQL for production event storage and SQLite for
 self-contained development and existing installations. The relay calls
-the asynchronous `EventStorage` interface (`save`, `query`, `count_events`, and `close`).
+the asynchronous `EventStorage` interface (`save`, `query`, `count_events`,
+`read_statistics`, `refresh_statistics`, and `close`).
 `SQLiteStorage` owns thread dispatch; the synchronous `EventStore` maintains the
 existing database format, indexes, and migrations. `PostgreSQLStorage` uses a
 bounded Psycopg connection pool with thread dispatch. Set `SPURLINE_DATABASE_URL`
@@ -38,19 +39,25 @@ complexity; the statement timeout is not an overall request deadline.
 ## Stored event count
 
 The dashboard's **Stored events** value is an exact row count at the time of its
-last refresh, cached per relay process for 60 seconds. It includes retained
+last background collection, shared with the [Statistics page](statistics.md).
+It includes retained
 replacement history, deletion-hidden records, and witness receipts. It is not a
 count of visible query results, unique authors, or witness jobs. Duplicate event
 publications do not increase it.
 
-Counting runs through the async storage boundary with thread dispatch. Concurrent
-HTML requests share a single refresh; failures are also cached and display
-**Unavailable**, never a misleading zero. JSON relay-info and health requests do
-not trigger counts. PostgreSQL counting uses the existing pool and statement
-timeout; an exact count still scans database entries and is not constant-time.
-SQLite uses its existing connection lock. The first HTML request after expiry
-waits for the count. This is a modest dashboard metric, not a replacement for
-database monitoring; a background-maintained counter may be needed at larger scale.
+Background aggregation runs through the async storage boundary with thread
+dispatch, hourly by default. The total is the sum of the grouped counts from one
+database snapshot, not a separately collected count. PostgreSQL `sp_statistics`
+and SQLite `relay_statistics` persist one JSON summary. HTTP requests read the
+worker's in-memory copy and never scan events or wait for a refresh. Failures
+preserve the last saved summary; without one the total is **Unavailable**.
+Statistics tables are derived data, not signed evidence or part of the migration
+fingerprint. They are rebuilt after migration. PostgreSQL uses a transaction
+advisory lock and rechecks freshness under the lock; SQLite serializes refreshes
+with its connection lock and write transaction. PostgreSQL does not block event
+writes for the scan, but shares pool and I/O resources. SQLite refreshes can delay
+publication while its lock is held. The configurable query timeout bounds scan
+work; it is not an overall pool-acquisition/shutdown deadline.
 
 ## Replaceable events
 

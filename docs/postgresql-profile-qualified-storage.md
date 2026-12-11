@@ -28,11 +28,12 @@ test evidence for this cutover is summarized in the
 [migration milestone](sqlite-postgresql-migration.md#deployed-cutover-milestone).
 Future deployments must collect their own evidence.
 
-The dashboard now exposes a cached exact retained-event count through
-`EventStorage.count_events`; it includes hidden history rather than applying
-query visibility rules. See [Storage backends](storage-backends.md) for refresh,
-failure and performance semantics. It does not alter signed events or add a
-counter to the profile-qualified schema.
+The dashboard and statistics page share a saved retained-event distribution,
+refreshed hourly in the background (daily is configurable). It includes hidden
+history rather than applying query visibility rules. See
+[Relay statistics](statistics.md) for refresh, failure and performance semantics.
+This adds a small derived summary table, without altering signed events or
+maintaining counters in the publication transaction.
 
 ## Source and boundaries
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-import time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,6 +16,10 @@ class StorageError(Exception):
 
 
 class EventStorage(Protocol):
+    async def read_statistics(self) -> dict | None: ...
+
+    async def refresh_statistics(self, interval: int, timeout: int) -> None: ...
+
     async def count_events(self) -> int:
         """Count all stored events, including hidden historical records."""
         ...
@@ -86,23 +89,14 @@ class SQLiteStorage:
         except sqlite3.Error as exc:
             raise StorageError('SQLite count failed') from exc
 
+    async def read_statistics(self):
+        try:
+            return await asyncio.to_thread(self._store.read_statistics)
+        except sqlite3.Error as exc:
+            raise StorageError('SQLite statistics read failed') from exc
 
-class EventCountCache:
-    """Coalesce dashboard counts, including failures, for one minute."""
-
-    def __init__(self, store):
-        self.store = store
-        self.lock = asyncio.Lock()
-        self.expires = 0.0
-        self.value = None
-
-    async def get(self):
-        async with self.lock:
-            if time.monotonic() >= self.expires:
-                try:
-                    count = getattr(self.store, 'count_events', None)
-                    self.value = await count() if count else None
-                except StorageError:
-                    self.value = None
-                self.expires = time.monotonic() + 60
-            return self.value
+    async def refresh_statistics(self, interval, timeout):
+        try:
+            return await asyncio.to_thread(self._store.refresh_statistics, interval, timeout)
+        except sqlite3.Error as exc:
+            raise StorageError('SQLite statistics refresh failed') from exc

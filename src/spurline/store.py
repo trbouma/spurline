@@ -18,6 +18,33 @@ logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
+    def read_statistics(self):
+        with self.lock:
+            row = self.connection.execute('SELECT payload FROM relay_statistics WHERE singleton=1').fetchone()
+            return json.loads(row[0]) if row else None
+
+    def refresh_statistics(self, interval, timeout):
+        from .statistics import make_snapshot, is_due
+        with self.lock:
+            deadline = time.monotonic() + timeout
+            self.connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
+            try:
+                self.connection.execute('BEGIN IMMEDIATE')
+                row = self.connection.execute('SELECT payload FROM relay_statistics WHERE singleton=1').fetchone()
+                if row and not is_due(json.loads(row[0]), interval):
+                    self.connection.rollback()
+                    return
+                collected = time.time()
+                counts = self.connection.execute('SELECT kind,count(*) FROM events GROUP BY kind ORDER BY count(*) DESC,kind').fetchall()
+                snapshot = make_snapshot(collected, [(r[0], r[1]) for r in counts])
+                self.connection.execute('INSERT INTO relay_statistics VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload', (json.dumps(snapshot),))
+                self.connection.commit()
+            except BaseException:
+                self.connection.rollback()
+                raise
+            finally:
+                self.connection.set_progress_handler(None, 0)
+
     def count_events(self) -> int:
         with self.lock:
             return self.connection.execute('SELECT count(*) FROM events').fetchone()[0]
@@ -253,6 +280,10 @@ class EventStore:
                   content TEXT NOT NULL,
                   sig TEXT NOT NULL,
                   raw_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS relay_statistics (
+                  singleton INTEGER PRIMARY KEY CHECK(singleton=1), payload TEXT NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS witness_jobs (

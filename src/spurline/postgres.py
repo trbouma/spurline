@@ -20,6 +20,7 @@ from .storage import StorageError
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS sp_statistics (singleton integer PRIMARY KEY CHECK(singleton=1), payload jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS sp_schema (version integer PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS sp_authors (
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -79,6 +80,29 @@ def storage_errors(method):
 
 
 class PostgreSQLEventStore:
+    @storage_errors
+    def read_statistics(self):
+        with self.pool.connection() as db:
+            row = db.execute('SELECT payload FROM sp_statistics WHERE singleton=1').fetchone()
+            return row['payload'] if row else None
+
+    @storage_errors
+    def refresh_statistics(self, interval, timeout):
+        import time
+        from psycopg.types.json import Jsonb
+        from .statistics import make_snapshot, is_due
+        with self.pool.connection() as db:
+            db.execute("SELECT set_config('statement_timeout', %s, true)", (str(timeout * 1000),))
+            if not db.execute('SELECT pg_try_advisory_xact_lock(73419003) AS acquired').fetchone()['acquired']:
+                return
+            row = db.execute('SELECT payload FROM sp_statistics WHERE singleton=1').fetchone()
+            if row and not is_due(row['payload'], interval):
+                return
+            collected = time.time()
+            rows = db.execute('SELECT kind,count(*) AS n FROM sp_events GROUP BY kind ORDER BY count(*) DESC,kind').fetchall()
+            snapshot = make_snapshot(collected, [(r['kind'], r['n']) for r in rows])
+            db.execute('INSERT INTO sp_statistics VALUES(1,%s) ON CONFLICT(singleton) DO UPDATE SET payload=excluded.payload', (Jsonb(snapshot),))
+
     @storage_errors
     def count_events(self) -> int:
         with self.pool.connection() as db:
@@ -306,6 +330,12 @@ class PostgreSQLEventStore:
 
 
 class PostgreSQLStorage:
+    async def read_statistics(self):
+        return await self._call(self._store.read_statistics)
+
+    async def refresh_statistics(self, interval, timeout):
+        return await self._call(self._store.refresh_statistics, interval, timeout)
+
     async def count_events(self) -> int:
         return await self._call(self._store.count_events)
 
