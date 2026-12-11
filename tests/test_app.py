@@ -63,7 +63,7 @@ def test_slow_query_does_not_block_health(tmp_path):
     app = create_test_app(tmp_path)
     entered = threading.Event()
     release = threading.Event()
-    def slow_query(filters):
+    def slow_query(filters, retention_now=None):
         entered.set()
         release.wait(timeout=3)
         return []

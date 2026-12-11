@@ -18,6 +18,37 @@ logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
+    def prune_events(self, now, batch_size):
+        from .retention import POLICIES
+        if not 1 <= batch_size <= 1000:
+            raise ValueError('Retention batch size must be 1..1000')
+        count = 0
+        with self.lock:
+            deadline = time.monotonic() + 5
+            self.connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 10000)
+            try:
+                with self.connection:
+                    self.connection.execute('BEGIN IMMEDIATE')
+                    for low, high, age in POLICIES:
+                        rows = self.connection.execute('''SELECT id,tags_json FROM events
+                            WHERE kind BETWEEN ? AND ? AND created_at < ?
+                            ORDER BY kind,created_at DESC,id ASC LIMIT ?''',
+                            (low, high, now - age, batch_size)).fetchall()
+                        for row in rows:
+                            tags = json.loads(row['tags_json'])
+                            # Use the existing tag primary keys, avoiding a full-table
+                            # scan per batch or a large startup index migration.
+                            self.connection.executemany('DELETE FROM event_tags WHERE name=? AND value=? AND event_id=?',
+                                [(t[0], t[1], row['id']) for t in tags if len(t) >= 2])
+                            self.connection.executemany('DELETE FROM matched_tags WHERE name=? AND value=? AND event_id=?',
+                                [(t[0], normalized_tag(t[0], t[1]), row['id']) for t in tags if len(t) >= 2])
+                            self.connection.execute('DELETE FROM event_authors WHERE event_id=?', (row['id'],))
+                            self.connection.execute('DELETE FROM events WHERE id=?', (row['id'],))
+                        count += len(rows)
+                return count
+            finally:
+                self.connection.set_progress_handler(None, 0)
+
     def read_statistics(self):
         with self.lock:
             row = self.connection.execute('SELECT payload FROM relay_statistics WHERE singleton=1').fetchone()
@@ -130,7 +161,7 @@ class EventStore:
             else:
                 self.connection.execute("UPDATE witness_jobs SET broadcast=1 WHERE digest=? AND state='issued'", (digest,))
 
-    def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]:
+    def query(self, filters: list[dict[str, Any]], retention_now=None) -> list[StoredEvent]:
         validate_filter_bounds(filters)
         limit = filter_limit(filters)
         matches: dict[str, StoredEvent] = {}
@@ -151,6 +182,11 @@ class EventStore:
                            (newer.created_at = current.created_at AND newer.event_id < current.event_id))
                 )""")
                 parameters: list[Any] = []
+                if retention_now is not None:
+                    from .retention import visibility_sql
+                    retained, cutoffs = visibility_sql('', '?', retention_now)
+                    clauses.extend(retained)
+                    parameters.extend(cutoffs)
                 if 'authors' in relay_filter:
                     conditions = []
                     for value in relay_filter['authors']:

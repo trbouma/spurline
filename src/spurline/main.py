@@ -25,6 +25,7 @@ from .storage import EventStorage, SQLiteStorage, StorageError
 from .statistics import StatisticsWorker, render_statistics, updated_label
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 from .replacement import is_replaceable
+from .retention import RetentionWorker, expired
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,9 @@ class RelayService:
             async with self.verification_slot():
                 event = await self._native_work(validate_event, raw_event,
                     verify_signature=self.verify_signatures, pq_backend=self.pq_backend)
+                if expired(event):
+                    await websocket.send_json(['OK', event.id, False, 'blocked: event is outside relay retention window'])
+                    return
                 if self.witness:
                     inserted = await self._native_work(self.witness.accept, event)
         except VerificationAdmissionRejected as exc:
@@ -189,7 +193,8 @@ class RelayService:
             await websocket.send_json(["CLOSED", subscription_id, "error: storage query failed"])
             return
         for event in events:
-            await websocket.send_json(["EVENT", subscription_id, event.to_dict()])
+            if not expired(event):
+                await websocket.send_json(["EVENT", subscription_id, event.to_dict()])
         await websocket.send_json(["EOSE", subscription_id])
 
     async def _handle_close(self, websocket: WebSocket, payload: list[Any]) -> None:
@@ -199,6 +204,8 @@ class RelayService:
         self.connections[websocket].pop(payload[1], None)
 
     async def broadcast(self, event: StoredEvent) -> None:
+        if expired(event):
+            return
         if is_replaceable(event.kind):
             try:
                 if not await self.store.query([{"ids": [event.id]}]):
@@ -245,6 +252,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     async def lifespan(app: FastAPI):
         worker = None
         statistics_task = None
+        retention_task = None
         try:
             bind_service_identity(
                 configured.database_path, npub=configured.service_npub
@@ -254,8 +262,12 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             if relay.witness:
                 worker = asyncio.create_task(relay.witness.run(relay.broadcast))
             statistics_task = asyncio.create_task(statistics.run())
+            retention_task = asyncio.create_task(retention.run())
             yield
         finally:
+            retention.stopping.set()
+            if retention_task:
+                await retention_task
             statistics.stopping.set()
             if statistics_task:
                 await statistics_task
@@ -275,6 +287,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     app.state.relay = relay
     statistics = StatisticsWorker(store, configured.statistics_interval_seconds, configured.statistics_timeout_seconds)
     app.state.statistics = statistics
+    retention = RetentionWorker(store)
+    app.state.retention = retention
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

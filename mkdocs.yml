@@ -37,6 +37,7 @@ nav:
       - Storage Backends: storage-backends.md
       - PostgreSQL Storage Design: postgresql-profile-qualified-storage.md
       - Selective Relay Synchronization: selective-relay-synchronization.md
+      - NIP-42 Access Control Design: nip42-access-control.md
       - Optional Post Quantum Anchors: post-quantum-anchor-events.md
       - Append Only Evidence Policy: append-only-evidence-policy.md
       - Automatic Observation Receipts: automatic-observation-receipts.md
@@ -47,6 +48,7 @@ nav:
       - PostgreSQL Operation: postgresql-operation.md
       - PostgreSQL Query Performance: postgresql-query-performance.md
       - Relay Statistics: statistics.md
+      - Event Retention: event-retention.md
       - SQLite to PostgreSQL Migration: sqlite-postgresql-migration.md
       - Service Commissioning: service-commissioning.md
       - Witness Operator Runbook: witness-operator-runbook.md

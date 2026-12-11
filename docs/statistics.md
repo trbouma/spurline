@@ -10,6 +10,11 @@ and witness receipts. They are not current traffic, unique users, visible query
 results or witness-job counts. Counts are exact for the collection snapshot, not
 live; events published afterwards appear in a later summary.
 
+[Retention cleanup](event-retention.md) removes ephemeral events older than ten
+minutes and kind-1059 gift wraps older than thirty days. Those removals appear in
+the next summary, not immediately. A cleanup backlog may temporarily contribute
+expired records to the stored-event count even though replay excludes them.
+
 ## Configuration
 
 ```dotenv

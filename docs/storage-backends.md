@@ -3,7 +3,7 @@
 Spurline supports PostgreSQL for production event storage and SQLite for
 self-contained development and existing installations. The relay calls
 the asynchronous `EventStorage` interface (`save`, `query`, `count_events`,
-`read_statistics`, `refresh_statistics`, and `close`).
+`read_statistics`, `refresh_statistics`, `prune_events`, and `close`).
 `SQLiteStorage` owns thread dispatch; the synchronous `EventStore` maintains the
 existing database format, indexes, and migrations. `PostgreSQLStorage` uses a
 bounded Psycopg connection pool with thread dispatch. Set `SPURLINE_DATABASE_URL`
@@ -13,6 +13,14 @@ See [PostgreSQL operation](postgresql-operation.md) before changing a deployment
 Backend injection is available through `create_app(settings, store=backend)`.
 The application owns the injected backend and closes it at lifespan shutdown.
 Backend setup currently happens before requests are served.
+
+Both backends implement [bounded event retention](event-retention.md). The app
+starts cleanup in the background, not as a blocking historical migration.
+Runtime queries apply retention before limits; direct synchronous queries used by
+offline migration/comparison tools keep access to all signed bodies by default.
+PostgreSQL adds an event-ID index on its replacement table so foreign-key checks
+during deletion do not repeatedly scan replacement slots. No new full-event or
+tag-index backfill is required.
 
 ## Query and failure contract
 

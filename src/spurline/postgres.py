@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import time
 from contextlib import nullcontext
 from functools import wraps
 
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS sp_replacements (
 CREATE TABLE IF NOT EXISTS sp_deletions (
  event_id bytea NOT NULL CHECK(octet_length(event_id)=32), author_id bigint REFERENCES sp_authors,
  PRIMARY KEY(event_id, author_id));
+CREATE INDEX IF NOT EXISTS sp_replacements_event ON sp_replacements(event_id);
 CREATE TABLE IF NOT EXISTS sp_witness_jobs (
  seq bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
  digest text PRIMARY KEY CHECK(length(digest)<=64), inputs bytea NOT NULL,
@@ -80,6 +82,31 @@ def storage_errors(method):
 
 
 class PostgreSQLEventStore:
+    @storage_errors
+    def prune_events(self, now, batch_size):
+        from .retention import POLICIES
+        if not 1 <= batch_size <= 1000:
+            raise ValueError('Retention batch size must be 1..1000')
+        count = 0
+        with self.pool.connection() as db:
+            db.execute("SET LOCAL statement_timeout = '5s'")
+            db.execute("SET LOCAL lock_timeout = '1s'")
+            if not db.execute('SELECT pg_try_advisory_xact_lock(73419004) AS acquired').fetchone()['acquired']:
+                return 0
+            for low, high, age in POLICIES:
+                rows = db.execute('''SELECT id FROM sp_events
+                    WHERE kind BETWEEN %s AND %s AND created_at < %s
+                    ORDER BY kind,created_at DESC,id ASC LIMIT %s FOR UPDATE SKIP LOCKED''',
+                    (low, high, now - age, batch_size)).fetchall()
+                ids = [r['id'] for r in rows]
+                if not ids:
+                    continue
+                db.execute('DELETE FROM sp_tags WHERE event_id=ANY(%s)', (ids,))
+                db.execute('DELETE FROM sp_p_refs WHERE event_id=ANY(%s)', (ids,))
+                db.execute('DELETE FROM sp_events WHERE id=ANY(%s)', (ids,))
+                count += len(ids)
+        return count
+
     @storage_errors
     def read_statistics(self):
         with self.pool.connection() as db:
@@ -239,10 +266,10 @@ class PostgreSQLEventStore:
             db.execute('INSERT INTO sp_p_refs VALUES (%s,%s)', (author_ids[reference], event_id))
 
     @storage_errors
-    def query(self, filters):
-        return self._query(filters)
+    def query(self, filters, retention_now=None):
+        return self._query(filters, retention_now=retention_now)
 
-    def _query(self, filters, *, connection=None):
+    def _query(self, filters, *, connection=None, retention_now=None):
         validate_filter_bounds(filters)
         limit = filter_limit(filters)
         matches = {}
@@ -254,6 +281,11 @@ class PostgreSQLEventStore:
                 clauses = ["NOT EXISTS (SELECT 1 FROM sp_deletions d WHERE d.event_id=e.id AND d.author_id=e.author_id)",
                            "NOT EXISTS (SELECT 1 FROM sp_replacements r WHERE r.author_id=e.author_id AND r.kind=e.kind AND r.discriminator=e.discriminator AND r.event_id<>e.id)"]
                 params = []
+                if retention_now is not None:
+                    from .retention import visibility_sql
+                    retained, cutoffs = visibility_sql('e.', '%s', retention_now)
+                    clauses.extend(retained)
+                    params.extend(cutoffs)
                 if 'ids' in item:
                     conditions = []
                     for value in item['ids']:
@@ -341,6 +373,9 @@ class PostgreSQLEventStore:
 
 
 class PostgreSQLStorage:
+    async def prune_events(self, now, batch_size):
+        return await self._call(self._store.prune_events, now, batch_size)
+
     async def read_statistics(self):
         return await self._call(self._store.read_statistics)
 
@@ -364,7 +399,7 @@ class PostgreSQLStorage:
         return await self._call(self._store.save, event)
 
     async def query(self, filters):
-        return await self._call(self._store.query, filters)
+        return await self._call(self._store.query, filters, int(time.time()))
 
     async def close(self):
         await asyncio.to_thread(self._store.close)

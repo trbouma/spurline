@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -16,6 +17,10 @@ class StorageError(Exception):
 
 
 class EventStorage(Protocol):
+    async def prune_events(self, now: int, batch_size: int) -> int:
+        """Delete a bounded batch per retention policy, including search indexes."""
+        ...
+
     async def read_statistics(self) -> dict | None: ...
 
     async def refresh_statistics(self, interval: int, timeout: int) -> None: ...
@@ -68,6 +73,12 @@ class SQLiteStorage:
         self._store = EventStore(database_path)
         self.witness_store = self._store
 
+    async def prune_events(self, now, batch_size):
+        try:
+            return await asyncio.to_thread(self._store.prune_events, now, batch_size)
+        except sqlite3.Error as exc:
+            raise StorageError('SQLite retention failed') from exc
+
     async def save(self, event: StoredEvent) -> bool:
         try:
             return await asyncio.to_thread(self._store.save, event)
@@ -76,7 +87,7 @@ class SQLiteStorage:
 
     async def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]:
         try:
-            return await asyncio.to_thread(self._store.query, filters)
+            return await asyncio.to_thread(self._store.query, filters, int(time.time()))
         except (sqlite3.Error, OverflowError) as exc:
             raise StorageError("SQLite query failed") from exc
 

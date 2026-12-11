@@ -5,6 +5,14 @@ description: Spurline HTTP and WebSocket surface.
 
 # Relay API
 
+## Retention
+
+Ephemeral kinds 20000-29999 have a ten-minute replay window; kind 1059 has a
+thirty-day window. Expired events are rejected on publication, hidden from replay
+and deleted in background batches, including historical records. Other kinds are
+unchanged. See [Event retention](event-retention.md) for timestamp semantics,
+witness-evidence exceptions and deployment implications.
+
 Spurline exposes HTTP utility routes and a Nostr WebSocket relay route on the
 same FastAPI application.
 
@@ -25,6 +33,11 @@ Implemented NIP-01 message flow:
 
 Events are validated, stored, replayed to matching subscriptions, and broadcast
 to live matching subscriptions.
+
+NIP-42 client authentication and approved-key access are currently a
+[design proposal](nip42-access-control.md), not an implemented access restriction.
+The proposal keeps enforcement off by default and gates rollout on Acorn/OakGate
+compatibility, including gift-wrapped records and background payment workers.
 
 ## HTTP
 

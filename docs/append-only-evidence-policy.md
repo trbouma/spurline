@@ -10,6 +10,11 @@ description: Proposed Spurline evidence-retention policy for OpenETR and possibl
 Design proposal, 2026-10-31. Neither the relay policy nor the protocol changes
 below are implemented by this note. No NIP amendment has been submitted or adopted.
 
+This proposed evidence mode is distinct from the implemented general-purpose
+[event retention policy](event-retention.md): ephemeral kinds have a ten-minute
+window and kind 1059 has a thirty-day window. OpenETR record kinds 1415/1416 and
+witness receipts (1418) are not purged by those limits.
+
 Evaluate a dedicated, configurable Spurline evidence-relay mode in which author
 deletion requests cannot suppress accepted regular events. Use additional signed
 evidence to express corrections, retractions, revocations and reversals. OpenETR
