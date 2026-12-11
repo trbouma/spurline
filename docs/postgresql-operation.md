@@ -124,7 +124,8 @@ Allow time for that scan. Stock strfry is not changed.
 Historical replaceable events remain stored, but normal queries expose only the
 winner. Deleting a winner does not resurrect its predecessor. Existing limitations,
 including no address-target deletion, remain. Ephemeral events now have a
-[ten-minute retention window](event-retention.md), and kind 1059 has thirty days;
+[ten-minute retention window](event-retention.md), and kind 1059 defaults to thirty
+days (`SPURLINE_GIFT_WRAP_RETENTION_DAYS`);
 shared conformance is a backend contract, not a claim of complete NIP compliance.
 
 ## Verification

@@ -11,6 +11,92 @@ from test_postgres_storage import event
 from test_app import create_test_app
 
 
+def test_retention_configuration(monkeypatch):
+    from spurline.config import Settings
+    monkeypatch.delenv('SPURLINE_GIFT_WRAP_RETENTION_DAYS', raising=False)
+    assert Settings.from_env().gift_wrap_retention_days == 30
+    monkeypatch.setenv('SPURLINE_GIFT_WRAP_RETENTION_DAYS', '7')
+    assert Settings.from_env().gift_wrap_retention_days == 7
+    for value in (0, -1, 36501, True, 7.5, '7'):
+        with pytest.raises(ValueError):
+            Settings(gift_wrap_retention_days=value)
+    for value in ('0', '-1', '36501', '7.5', 'invalid', ''):
+        monkeypatch.setenv('SPURLINE_GIFT_WRAP_RETENTION_DAYS', value)
+        with pytest.raises(ValueError):
+            Settings.from_env()
+
+
+@pytest.mark.parametrize('days', [7, 60])
+def test_configured_retention_contract(storage_factory, days):
+    async def run():
+        store = storage_factory()
+        now = int(time.time())
+        age = days * 86400
+        old = event(1, kind=1059, timestamp=now-age-10)
+        fresh = event(2, kind=1059, timestamp=now-age+10)
+        ephemeral = event(3, kind=24421, timestamp=now-601)
+        ordinary = event(4, kind=1, timestamp=1)
+        for row in (old, fresh, ephemeral, ordinary):
+            await store.save(row)
+        store.configure_retention(days)
+        assert {e.id for e in await store.query([{}])} == {fresh.id, ordinary.id}
+        assert await store.query([{'kinds': [1059], 'limit': 1}]) == [fresh]
+        assert await store.query([{'ids': [old.id]}]) == []
+        assert await store.prune_events(now, 500) == 2
+        assert await store.count_events() == 2
+        # Raising the limit does not recover physically deleted records.
+        store.configure_retention(90)
+        assert await store.query([{'ids': [old.id]}]) == []
+        await store.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('days,event_age_days,accepted', [(7, 10, False), (30, 10, True), (60, 40, True)])
+def test_configured_websocket_policy(tmp_path, days, event_age_days, accepted):
+    from spurline.config import Settings
+    from spurline.main import create_app
+    app = create_app(Settings(database_path=tmp_path / 'relay.sqlite3',
+                              gift_wrap_retention_days=days))
+    assert app.state.retention.gift_wrap_days == days
+    row = signed(kind=1059, timestamp=int(time.time())-event_age_days*86400)
+    with TestClient(app) as client:
+        with client.websocket_connect('/') as ws:
+            ws.send_json(['REQ', 'live', {'kinds': [1059]}])
+            assert ws.receive_json() == ['EOSE', 'live']
+            ws.send_json(['EVENT', row.to_dict()])
+            assert ws.receive_json()[:3] == ['OK', row.id, accepted]
+            if accepted:
+                assert ws.receive_json() == ['EVENT', 'live', row.to_dict()]
+            ws.send_json(['REQ', 'replay', {'ids': [row.id]}])
+            if accepted:
+                assert ws.receive_json() == ['EVENT', 'replay', row.to_dict()]
+            assert ws.receive_json() == ['EOSE', 'replay']
+
+
+def test_configured_boundary_and_ephemeral_policy():
+    now = 10000000
+    for days in (7, 30, 60):
+        cutoff = now-days*86400
+        assert expired(event(1, kind=1059, timestamp=cutoff-1), now, gift_wrap_days=days)
+        assert not expired(event(1, kind=1059, timestamp=cutoff), now, gift_wrap_days=days)
+        assert expired(event(1, kind=24421, timestamp=now-601), now, gift_wrap_days=days)
+        assert not expired(event(1, kind=24421, timestamp=now-600), now, gift_wrap_days=days)
+
+
+def test_worker_reports_configured_window(caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger='uvicorn.error.retention')
+    async def run():
+        class Store:
+            async def prune_events(self, *args):
+                worker.stopping.set()
+                return 0
+        worker = RetentionWorker(Store(), gift_wrap_days=7)
+        await worker.run()
+    asyncio.run(run())
+    assert 'kind 1059=7 days' in caplog.text
+
+
 @pytest.mark.parametrize('kind,age', [(20000, 600), (24421, 600), (29999, 600), (1059, 2592000)])
 def test_boundary(kind, age):
     now = 4000000

@@ -17,6 +17,10 @@ class StorageError(Exception):
 
 
 class EventStorage(Protocol):
+    def configure_retention(self, gift_wrap_days: int) -> None:
+        """Set the instance policy before background work or requests begin."""
+        ...
+
     async def prune_events(self, now: int, batch_size: int) -> int:
         """Delete a bounded batch per retention policy, including search indexes."""
         ...
@@ -72,6 +76,11 @@ class SQLiteStorage:
     def __init__(self, database_path: Path) -> None:
         self._store = EventStore(database_path)
         self.witness_store = self._store
+
+    def configure_retention(self, gift_wrap_days):
+        from .retention import policies
+        policies(gift_wrap_days)
+        self._store.gift_wrap_retention_days = gift_wrap_days
 
     async def prune_events(self, now, batch_size):
         try:

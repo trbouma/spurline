@@ -9,23 +9,31 @@ POLICIES = ((20000, 29999, EPHEMERAL_SECONDS), (1059, 1059, GIFT_WRAP_SECONDS))
 logger = logging.getLogger('uvicorn.error.retention')
 
 
-def expired(event, now=None):
+def policies(gift_wrap_days=30):
+    if type(gift_wrap_days) is not int or not 1 <= gift_wrap_days <= 36500:
+        raise ValueError('SPURLINE_GIFT_WRAP_RETENTION_DAYS must be an integer from 1 to 36500')
+    return ((20000, 29999, EPHEMERAL_SECONDS), (1059, 1059, gift_wrap_days * 86400))
+
+
+def expired(event, now=None, *, gift_wrap_days=30):
     now = int(time.time()) if now is None else now
     return any(low <= event.kind <= high and event.created_at < now - age
-               for low, high, age in POLICIES)
+               for low, high, age in policies(gift_wrap_days))
 
 
-def visibility_sql(prefix, placeholder, now):
+def visibility_sql(prefix, placeholder, now, gift_wrap_days=30):
     """Apply retention before sorting/limiting, not after selecting expired rows."""
     clauses, params = [], []
-    for low, high, age in POLICIES:
+    for low, high, age in policies(gift_wrap_days):
         clauses.append(f'NOT ({prefix}kind BETWEEN {low} AND {high} AND {prefix}created_at < {placeholder})')
         params.append(now - age)
     return clauses, params
 
 
 class RetentionWorker:
-    def __init__(self, store, interval=60, batch_size=500):
+    def __init__(self, store, interval=60, batch_size=500, *, gift_wrap_days=30):
+        policies(gift_wrap_days)
+        self.gift_wrap_days = gift_wrap_days
         self.store, self.interval, self.batch_size = store, interval, batch_size
         self.stopping = asyncio.Event()
 
@@ -33,7 +41,7 @@ class RetentionWorker:
         from .storage import StorageError
         if not callable(getattr(self.store, 'prune_events', None)):
             return
-        logger.info('Event retention enabled: ephemeral=600s, kind 1059=30 days')
+        logger.info('Event retention enabled: ephemeral=600s, kind 1059=%d days', self.gift_wrap_days)
         while not self.stopping.is_set():
             delay = self.interval
             try:

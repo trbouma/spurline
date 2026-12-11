@@ -82,9 +82,11 @@ def storage_errors(method):
 
 
 class PostgreSQLEventStore:
+    gift_wrap_retention_days = 30
+
     @storage_errors
     def prune_events(self, now, batch_size):
-        from .retention import POLICIES
+        from .retention import policies
         if not 1 <= batch_size <= 1000:
             raise ValueError('Retention batch size must be 1..1000')
         count = 0
@@ -93,7 +95,7 @@ class PostgreSQLEventStore:
             db.execute("SET LOCAL lock_timeout = '1s'")
             if not db.execute('SELECT pg_try_advisory_xact_lock(73419004) AS acquired').fetchone()['acquired']:
                 return 0
-            for low, high, age in POLICIES:
+            for low, high, age in policies(self.gift_wrap_retention_days):
                 rows = db.execute('''SELECT id FROM sp_events
                     WHERE kind BETWEEN %s AND %s AND created_at < %s
                     ORDER BY kind,created_at DESC,id ASC LIMIT %s FOR UPDATE SKIP LOCKED''',
@@ -283,7 +285,7 @@ class PostgreSQLEventStore:
                 params = []
                 if retention_now is not None:
                     from .retention import visibility_sql
-                    retained, cutoffs = visibility_sql('e.', '%s', retention_now)
+                    retained, cutoffs = visibility_sql('e.', '%s', retention_now, self.gift_wrap_retention_days)
                     clauses.extend(retained)
                     params.extend(cutoffs)
                 if 'ids' in item:
@@ -373,6 +375,11 @@ class PostgreSQLEventStore:
 
 
 class PostgreSQLStorage:
+    def configure_retention(self, gift_wrap_days):
+        from .retention import policies
+        policies(gift_wrap_days)
+        self._store.gift_wrap_retention_days = gift_wrap_days
+
     async def prune_events(self, now, batch_size):
         return await self._call(self._store.prune_events, now, batch_size)
 

@@ -35,6 +35,7 @@ class Settings:
     postgres_statement_timeout_ms: int = 30000
     statistics_interval_seconds: int = 3600
     statistics_timeout_seconds: int = 60
+    gift_wrap_retention_days: int = 30
     verify_signatures: bool = True
     public_url: str | None = None
     service_nsec: str | None = None
@@ -55,6 +56,8 @@ class Settings:
     verification_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:
+        from .retention import policies
+        policies(self.gift_wrap_retention_days)
         if (type(self.statistics_interval_seconds) is not int or self.statistics_interval_seconds < 60
                 or type(self.statistics_timeout_seconds) is not int or not 1 <= self.statistics_timeout_seconds <= 3600):
             raise ValueError('Statistics interval must be at least 60 seconds; timeout must be 1..3600 seconds')
@@ -122,6 +125,7 @@ class Settings:
             postgres_statement_timeout_ms=int(os.getenv('SPURLINE_POSTGRES_STATEMENT_TIMEOUT_MS', '30000')),
             statistics_interval_seconds=int(os.getenv('SPURLINE_STATISTICS_INTERVAL_SECONDS', '3600')),
             statistics_timeout_seconds=int(os.getenv('SPURLINE_STATISTICS_TIMEOUT_SECONDS', '60')),
+            gift_wrap_retention_days=int(os.getenv('SPURLINE_GIFT_WRAP_RETENTION_DAYS', '30')),
             witness_algorithm=os.getenv('SPURLINE_WITNESS_ALGORITHM') or 'auto',
             witness_kinds=_witness_kinds(os.getenv('SPURLINE_WITNESS_KINDS', '1415,1416')),
             pq_enabled=_env_bool("SPURLINE_PQ_ENABLED", default=False),

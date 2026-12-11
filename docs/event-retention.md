@@ -5,7 +5,7 @@ Spurline applies these relay-wide limits automatically on SQLite and PostgreSQL:
 | Kind | Retention |
 | --- | --- |
 | 20000 through 29999, inclusive | 10 minutes |
-| 1059 (gift wrap) | 30 days |
+| 1059 (gift wrap) | 30 days by default; configurable |
 | All other kinds | Unchanged by this policy |
 
 Age is measured from the signed `created_at` Unix timestamp, not arrival time.
@@ -15,8 +15,9 @@ Clock accuracy matters. Previously stored future-dated events age from their
 declared timestamp; this is not a receipt-time TTL.
 
 This is a local retention policy, not a promise of archival storage. In particular,
-recipients must retrieve gift wraps within thirty days. Downloaded client copies,
-backups, other relays and exports are outside this cleanup. Applications that use
+recipients must retrieve gift wraps within the configured window. Downloaded client copies,
+backups, other relays and exports are outside this cleanup. Thirty days is the
+default retrieval window; a shorter configuration reduces it. Applications that use
 gift wraps as their only durable wallet or record store need a separate persistence
 and recovery strategy before deploying this policy.
 
@@ -27,6 +28,24 @@ not implemented by this change.
 
 ## Publication, replay and cleanup
 
+Configure kind-1059 retention in the deployment `.env`:
+
+```dotenv
+SPURLINE_GIFT_WRAP_RETENTION_DAYS=30
+```
+
+Omitting the variable keeps thirty days. For a seven-day policy, use `7`.
+Only whole numbers from 1 to 36500 are accepted; zero does not disable retention.
+The ephemeral window remains ten minutes. Compose passes this setting into the
+container; recreate the relay after changing it. Native runs must export the
+variable into the process environment. No database migration is required.
+
+Publication checks, replay, live delivery and cleanup use the same configured
+window on both backends. The startup log reports the selected number of days.
+**Shortening the window also deletes existing envelopes beyond the new cutoff.**
+Increasing it cannot recover records already deleted. Review pending payment
+delivery and recovery before reducing the value.
+
 Expired publications receive a negative `OK` with a `blocked:` retention message;
 they are neither stored nor broadcast nor queued for witnessing. Query filtering
 excludes expired events before applying result limits, even while the physical
@@ -35,8 +54,8 @@ cleanup backlog is draining. Live delivery also checks expiry.
 A background worker starts with the app, without waiting for historical cleanup
 before serving requests. It deletes up to 500 events **per policy** in each
 transaction. After a nonempty batch it pauses one second; when caught up or after
-a storage error it waits sixty seconds. These are built-in defaults, requiring no
-new `.env` settings. PostgreSQL uses a nonblocking advisory lock and skips rows
+a storage error it waits sixty seconds. Cleanup scheduling and batch sizes remain
+built-in defaults. PostgreSQL uses a nonblocking advisory lock and skips rows
 locked by other transactions. SQLite serializes each bounded batch with its other
 storage operations. SQL work has timeouts and each batch commits or rolls back
 together with its tag/author-reference index removals.

@@ -382,6 +382,7 @@ def test_verification_admission_is_bounded(tmp_path, monkeypatch):
     import threading
     from unittest.mock import AsyncMock
     from spurline.main import RelayService
+    from spurline.storage import EventStorage
     release, entered = threading.Event(), threading.Event()
     event = Event(kind=1, content='test')
     event.sign(Keys())
@@ -391,7 +392,7 @@ def test_verification_admission_is_bounded(tmp_path, monkeypatch):
         return validate_event(*args, **kwargs)
     monkeypatch.setattr('spurline.main.validate_event', slow_validate)
     async def run():
-        store = AsyncMock()
+        store = AsyncMock(spec=EventStorage)
         store.save.return_value = True
         relay = RelayService(store, verification_concurrency=1, verification_queue_limit=0)
         first, second = AsyncMock(), AsyncMock()

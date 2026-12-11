@@ -8,7 +8,8 @@ description: Spurline HTTP and WebSocket surface.
 ## Retention
 
 Ephemeral kinds 20000-29999 have a ten-minute replay window; kind 1059 has a
-thirty-day window. Expired events are rejected on publication, hidden from replay
+thirty-day default window, configurable through `SPURLINE_GIFT_WRAP_RETENTION_DAYS`.
+Expired events are rejected on publication, hidden from replay
 and deleted in background batches, including historical records. Other kinds are
 unchanged. See [Event retention](event-retention.md) for timestamp semantics,
 witness-evidence exceptions and deployment implications.

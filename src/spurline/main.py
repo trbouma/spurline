@@ -39,8 +39,15 @@ class VerificationAdmissionRejected(Exception):
 class RelayService:
     def __init__(self, store: EventStorage, *, verify_signatures: bool = True,
                  pq_backend=None, max_message_bytes=1048576, verification_concurrency=4,
-                 verification_queue_limit=64, verification_wait_seconds=5.0) -> None:
+                 verification_queue_limit=64, verification_wait_seconds=5.0,
+                 gift_wrap_retention_days=30) -> None:
         self.store = store
+        self.gift_wrap_retention_days = gift_wrap_retention_days
+        configure_retention = getattr(store, 'configure_retention', None)
+        if callable(configure_retention):
+            configure_retention(gift_wrap_retention_days)
+        elif gift_wrap_retention_days != 30:
+            raise ValueError('Storage backend does not support configurable retention')
         self.verify_signatures = verify_signatures
         self.witness = None
         self.pq_backend = pq_backend
@@ -133,7 +140,7 @@ class RelayService:
             async with self.verification_slot():
                 event = await self._native_work(validate_event, raw_event,
                     verify_signature=self.verify_signatures, pq_backend=self.pq_backend)
-                if expired(event):
+                if expired(event, gift_wrap_days=self.gift_wrap_retention_days):
                     await websocket.send_json(['OK', event.id, False, 'blocked: event is outside relay retention window'])
                     return
                 if self.witness:
@@ -193,7 +200,7 @@ class RelayService:
             await websocket.send_json(["CLOSED", subscription_id, "error: storage query failed"])
             return
         for event in events:
-            if not expired(event):
+            if not expired(event, gift_wrap_days=self.gift_wrap_retention_days):
                 await websocket.send_json(["EVENT", subscription_id, event.to_dict()])
         await websocket.send_json(["EOSE", subscription_id])
 
@@ -204,7 +211,7 @@ class RelayService:
         self.connections[websocket].pop(payload[1], None)
 
     async def broadcast(self, event: StoredEvent) -> None:
-        if expired(event):
+        if expired(event, gift_wrap_days=self.gift_wrap_retention_days):
             return
         if is_replaceable(event.kind):
             try:
@@ -237,7 +244,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                          max_message_bytes=configured.max_message_bytes,
                          verification_concurrency=configured.verification_concurrency,
                          verification_queue_limit=configured.verification_queue_limit,
-                         verification_wait_seconds=configured.verification_wait_seconds)
+                         verification_wait_seconds=configured.verification_wait_seconds,
+                         gift_wrap_retention_days=configured.gift_wrap_retention_days)
     if configured.witness_enabled:
         witness_store = getattr(store, 'witness_store', None)
         if witness_store is None:
@@ -287,7 +295,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     app.state.relay = relay
     statistics = StatisticsWorker(store, configured.statistics_interval_seconds, configured.statistics_timeout_seconds)
     app.state.statistics = statistics
-    retention = RetentionWorker(store)
+    retention = RetentionWorker(store, gift_wrap_days=configured.gift_wrap_retention_days)
     app.state.retention = retention
     app.add_middleware(
         CORSMiddleware,

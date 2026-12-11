@@ -18,7 +18,7 @@ payment actions.
 | Deployed migration | Operator reported a matched import of 2,098,831 events and 10 witness jobs, followed by working record/payment workflows and a remote PQ witness test | Preserve the actual reports and deployment revisions; one successful migration is not a recurring backup strategy |
 | Signature validation and witnessing | Classical/PQ validation and operator-authorized witness issuance implemented | Capacity by algorithm, key recovery and revocation exercises |
 | Resource protection | Message/filter/subscription bounds, bounded verification admission, database pool limits and statement timeouts exist | Connection/principal/global budgets and slow-client protection proven under abuse |
-| Retention and statistics | Ten-minute ephemeral and thirty-day kind-1059 retention; bounded cleanup and saved statistics implemented | Post-cleanup growth baseline, cleanup lag and payment-recovery monitoring |
+| Retention and statistics | Ten-minute ephemeral and configurable kind-1059 retention (thirty-day default); bounded cleanup and saved statistics implemented | Post-cleanup growth baseline, cleanup lag and payment-recovery monitoring |
 | Client access control | [NIP-42 and approved-key design](nip42-access-control.md) documented | Implementation, client compatibility and staged enforcement; enforcement stays off by default |
 | Backup restoration | Required below | Automated backup evidence, isolated restoration and measured recovery objectives; no completed restore drill claimed here |
 

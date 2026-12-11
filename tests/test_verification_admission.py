@@ -11,6 +11,7 @@ from spurline.config import Settings
 from spurline.events import validate_event
 from spurline.events import EventValidationError
 from spurline.main import RelayService, create_app
+from spurline.storage import EventStorage
 from spurline.storage import SQLiteStorage
 
 
@@ -82,7 +83,7 @@ def test_queue_full_timeout_and_waiter_cancellation_do_not_validate_or_store(mon
     validate = AsyncMock()  # Must never be reached while admission is blocked.
     monkeypatch.setattr('spurline.main.validate_event', validate)
     async def run():
-        store = AsyncMock()
+        store = AsyncMock(spec=EventStorage)
         relay = RelayService(store, verification_concurrency=1,
                              verification_queue_limit=1, verification_wait_seconds=.1)
         await relay.verifications.acquire()
@@ -129,7 +130,7 @@ def test_repeated_cancellation_keeps_native_work_slot(monkeypatch, stage):
         return True
     monkeypatch.setattr('spurline.main.validate_event', validate)
     async def run():
-        relay = RelayService(AsyncMock(), verification_concurrency=1, verification_queue_limit=0)
+        relay = RelayService(AsyncMock(spec=EventStorage), verification_concurrency=1, verification_queue_limit=0)
         if stage == 'witness':
             relay.witness = SimpleNamespace(accept=accept)
         socket = AsyncMock()
@@ -207,7 +208,7 @@ def test_failed_verification_releases_capacity(monkeypatch, failure):
         return original(raw, **kwargs)
     monkeypatch.setattr('spurline.main.validate_event', validate)
     async def run():
-        store = AsyncMock()
+        store = AsyncMock(spec=EventStorage)
         store.save.return_value = True
         relay = RelayService(store, verification_concurrency=1)
         rejected, accepted = AsyncMock(), AsyncMock()

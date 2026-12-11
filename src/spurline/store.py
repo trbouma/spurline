@@ -18,8 +18,10 @@ logger = logging.getLogger("uvicorn.error.storage")
 
 
 class EventStore:
+    gift_wrap_retention_days = 30
+
     def prune_events(self, now, batch_size):
-        from .retention import POLICIES
+        from .retention import policies
         if not 1 <= batch_size <= 1000:
             raise ValueError('Retention batch size must be 1..1000')
         count = 0
@@ -29,7 +31,7 @@ class EventStore:
             try:
                 with self.connection:
                     self.connection.execute('BEGIN IMMEDIATE')
-                    for low, high, age in POLICIES:
+                    for low, high, age in policies(self.gift_wrap_retention_days):
                         rows = self.connection.execute('''SELECT id,tags_json FROM events
                             WHERE kind BETWEEN ? AND ? AND created_at < ?
                             ORDER BY kind,created_at DESC,id ASC LIMIT ?''',
@@ -184,7 +186,7 @@ class EventStore:
                 parameters: list[Any] = []
                 if retention_now is not None:
                     from .retention import visibility_sql
-                    retained, cutoffs = visibility_sql('', '?', retention_now)
+                    retained, cutoffs = visibility_sql('', '?', retention_now, self.gift_wrap_retention_days)
                     clauses.extend(retained)
                     parameters.extend(cutoffs)
                 if 'authors' in relay_filter:
