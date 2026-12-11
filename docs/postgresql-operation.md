@@ -5,6 +5,9 @@ implemented, including automatic witness persistence. SQLite remains the default
 so an upgrade cannot silently switch an existing relay to an empty database.
 This release is not an automatic migration or a claim of production load capacity.
 
+See the [production-readiness roadmap](production-readiness.md) for access-control
+rollout gates, resource budgets, representative load tests and backup restoration.
+
 For tag/reference query planning, local execution-plan evidence and a reproducible
 benchmark, see [PostgreSQL query performance](postgresql-query-performance.md).
 
@@ -120,7 +123,8 @@ Allow time for that scan. Stock strfry is not changed.
 
 Historical replaceable events remain stored, but normal queries expose only the
 winner. Deleting a winner does not resurrect its predecessor. Existing limitations,
-including no address-target deletion and retained ephemeral events, are unchanged;
+including no address-target deletion, remain. Ephemeral events now have a
+[ten-minute retention window](event-retention.md), and kind 1059 has thirty days;
 shared conformance is a backend contract, not a claim of complete NIP compliance.
 
 ## Verification

@@ -49,12 +49,15 @@ designed around local relevance rather than whole-network duplication.
 
 ### Durable
 
-Events are validated, stored in SQLite, replayed to matching subscriptions, and
-served through a FastAPI runtime.
+Events are validated, stored in PostgreSQL or SQLite, replayed to matching
+subscriptions within the relay's retention policy, and served through FastAPI.
 
 </article>
 
 </div>
+
+For deployment gates and the work toward predictable production operation, see
+the [production-readiness roadmap](production-readiness.md).
 
 ## Part of the Mainstay product family
 
