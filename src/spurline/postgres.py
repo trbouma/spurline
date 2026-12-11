@@ -300,11 +300,22 @@ class PostgreSQLEventStore:
                             found = self._value(db, normalized_tag(name, value))
                             if found is not None:
                                 literal_ids.append(found)
-                    clauses.append('''(e.id IN (SELECT event_id FROM sp_tags WHERE name_id=%s AND value_id=ANY(%s))
-                        OR e.id IN (SELECT event_id FROM sp_p_refs WHERE author_id=ANY(%s)))''')
-                    params.extend([name_id, literal_ids, author_ids])
+                    # A single candidate relation can become a semi-join. OR of
+                    # subqueries instead encourages scanning ordered events and
+                    # filtering each row, even for rare or absent recipients.
+                    candidates = []
+                    if name_id is not None and literal_ids:
+                        candidates.append('SELECT event_id FROM sp_tags WHERE name_id=%s AND value_id=ANY(%s)')
+                        params.extend([name_id, literal_ids])
+                    if author_ids:
+                        candidates.append('SELECT event_id FROM sp_p_refs WHERE author_id=ANY(%s)')
+                        params.append(author_ids)
+                    clauses.append('e.id IN (' + ' UNION '.join(candidates) + ')' if candidates else 'false')
                 rows = db.execute('SELECT e.raw_json FROM sp_events e WHERE ' + ' AND '.join(clauses) +
-                                  ' ORDER BY e.created_at DESC,e.id ASC LIMIT %s', (*params, limit))
+                                  ' ORDER BY e.created_at DESC,e.id ASC LIMIT %s', (*params, limit),
+                                  # Recipient/tag selectivity varies dramatically. Avoid
+                                  # auto-prepared generic plans for these parameter-sensitive reads.
+                                  prepare=False if any(field.startswith('#') for field in item) else None)
                 for row in rows:
                     event = StoredEvent.from_dict(json.loads(bytes(row['raw_json'])))
                     matches[event.id] = event

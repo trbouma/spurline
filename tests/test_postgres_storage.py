@@ -75,6 +75,95 @@ def test_shared_filter_contract(storage_factory):
     asyncio.run(run())
 
 
+def test_tag_candidate_union_and_intersection_contract(storage_factory):
+    """Tag candidates must preserve namespace, AND/OR, ordering and limits."""
+    async def run():
+        store = storage_factory()
+        key, mlkey = 'ab'*32, 'cd'*1312
+        slh = 'SLH-DSA-SHA2-128s~' + key
+        rows = [
+            event(1, timestamp=20, tags=[['p', key], ['p', 'literal'], ['t', 'x'], ['t', 'x']]),
+            event(2, timestamp=20, tags=[['p', slh], ['t', 'x']]),
+            event(3, timestamp=20, tags=[['p', 'literal'], ['t', 'y']]),
+            event(4, timestamp=21, tags=[['p', mlkey], ['p', 'ML-DSA-44~'+mlkey], ['t', 'x']]),
+            event(5, timestamp=22, tags=[['p', key], ['t', 'y']]),
+            event(6, timestamp=23, tags=[['p', 'UNKNOWN~'+key], ['t', 'x']]),
+            event(7, kind=1415, timestamp=24, tags=[['p', key], ['p', slh], ['t', 'x']]),
+            event(8, timestamp=25, tags=[['a', '30000:'+mlkey+':record'], ['x', 'value\0é']]),
+        ]
+        queries = [
+            [{'#p': [key]}], [{'#p': [slh]}], [{'#p': [mlkey]}],
+            [{'#p': ['ML-DSA-44~'+mlkey]}], [{'#p': [key, 'literal', key]}],
+            [{'#p': ['literal', 'literal']}], [{'#p': [key, slh, mlkey, 'literal']}],
+            [{'#p': [key, 'literal'], '#t': ['x']}],
+            [{'#p': [key], '#t': ['y'], 'since': 22, 'until': 22}],
+            [{'#p': [key, 'literal'], 'kinds': [1], 'limit': 2}],
+            [{'#p': ['literal'], 'limit': 1}, {'#p': [key], 'limit': 3}],
+            [{'#p': [key], 'authors': [key[:4]]}],
+            [{'#p': ['literal'], 'ids': [rows[0].id]}],
+            [{'#p': ['literal'], 'ids': ['000']}],
+            [{'#p': ['UNKNOWN~'+key]}],
+            [{'#a': ['30000:ML-DSA-44~'+mlkey+':record'], '#x': ['value\0é']}],
+            [{'#p': []}], [{'#p': ['missing']}], [{'#t': ['literal']}],
+            [{'#missing': ['x']}], [{'#p': ['00'*32]}],
+            [{'#p': ['missing']}, {'#t': ['y']}],
+            [{'#p': [key], '#t': []}], [{'#p': [key], 'kinds': []}],
+            [{'#p': [key, 'literal'], 'since': 21, 'until': 20}],
+        ]
+        from spurline.filters import filter_limit
+        try:
+            for row in reversed(rows):
+                await store.save(row)
+            for query in queries:
+                expected = sorted((r for r in rows if matches_any_filter(r, query)),
+                                  key=lambda r: (-r.created_at, r.id))[:filter_limit(query)]
+                assert await store.query(query) == expected, query
+        finally:
+            await store.close()
+    asyncio.run(run())
+
+
+def test_tag_candidates_apply_visibility_before_limit(storage_factory):
+    async def run():
+        store = storage_factory()
+        key = 'ab'*32
+        old = event(1, kind=30000, timestamp=10, tags=[['d', 'record'], ['p', key], ['t', 'old-only']])
+        new = event(2, kind=30000, timestamp=20, tags=[['d', 'record'], ['p', 'literal']])
+        visible = event(3, timestamp=15, tags=[['p', key], ['p', 'literal']])
+        deleted = event(4, timestamp=30, tags=[['p', key]])
+        deletion = event(5, kind=5, timestamp=40, tags=[['e', deleted.id]])
+        try:
+            for row in (old, new, visible, deleted, deletion):
+                await store.save(row)
+            assert await store.query([{'#p': [key], 'limit': 1}]) == [visible]
+            assert await store.query([{'#p': [key, 'literal'], 'limit': 2}]) == [new, visible]
+            assert await store.query([{'#t': ['old-only']}]) == []
+            assert await store.query([{'#p': [key], 'until': 10}]) == []
+            assert await store.query([{'#p': [key], 'ids': [deleted.id]}]) == []
+        finally:
+            await store.close()
+    asyncio.run(run())
+
+
+def test_tag_reads_do_not_auto_prepare_generic_plans(postgres_url):
+    store = PostgreSQLStorage(postgres_url).witness_store
+    row = event(1, tags=[['p', 'ab'*32]])
+    try:
+        store.save(row)
+        with store.pool.connection() as db:
+            db.prepare_threshold = 0
+            for _ in range(8):
+                assert store._query([{'#p': ['ab'*32]}], connection=db) == [row]
+            prepared = db.execute('SELECT statement FROM pg_prepared_statements').fetchall()
+            assert not any(r['statement'].startswith('SELECT e.raw_json FROM sp_events e WHERE ') for r in prepared)
+            for _ in range(2):
+                assert store._query([{'kinds': [1]}], connection=db) == [row]
+            prepared = db.execute('SELECT statement FROM pg_prepared_statements').fetchall()
+            assert any(r['statement'].startswith('SELECT e.raw_json FROM sp_events e WHERE ') for r in prepared)
+    finally:
+        store.close()
+
+
 def test_concurrent_interning_and_duplicate_publication(postgres_url):
     store = PostgreSQLStorage(postgres_url)
     raw = event(1, key='ab'*2592, tags=[['alg', 'ML-DSA-87'], ['p', 'SLH-DSA-SHA2-128s~' + 'ab'*32], ['x', 'z'*16000]])

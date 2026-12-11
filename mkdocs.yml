@@ -45,6 +45,7 @@ nav:
       - Finding OpenETR Witness Records: openetr-witness-records.md
   - Operate Spurline:
       - PostgreSQL Operation: postgresql-operation.md
+      - PostgreSQL Query Performance: postgresql-query-performance.md
       - Relay Statistics: statistics.md
       - SQLite to PostgreSQL Migration: sqlite-postgresql-migration.md
       - Service Commissioning: service-commissioning.md

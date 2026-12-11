@@ -5,6 +5,9 @@ implemented, including automatic witness persistence. SQLite remains the default
 so an upgrade cannot silently switch an existing relay to an empty database.
 This release is not an automatic migration or a claim of production load capacity.
 
+For tag/reference query planning, local execution-plan evidence and a reproducible
+benchmark, see [PostgreSQL query performance](postgresql-query-performance.md).
+
 ## Deployment boundary
 
 Prefer a dedicated PostgreSQL service and data directory for Spurline, on a private
