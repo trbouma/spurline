@@ -5,6 +5,13 @@ description: Spurline HTTP and WebSocket surface.
 
 # Relay API
 
+## Browser dashboard
+
+Open `/` for relay identity, access policy and active protected kinds;
+`/witness` for authorization, signing keys and observation receipt settings; and
+`/statistics` for aggregate activity. When protection is active, both pages count
+only unprotected kinds from the saved summary. Relay information is available as JSON at `/info`.
+
 ## Retention
 
 Ephemeral kinds 20000-29999 have a ten-minute replay window; kind 1059 has a

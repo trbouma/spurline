@@ -155,6 +155,8 @@ def render_witness(status, *, enabled=False, pq_enabled=False, policy_matches=Fa
 
 def render_homepage(
     *,
+    info: dict,
+    witness_page: bool = False,
     version: str,
     relay_url: str,
     verify_signatures: bool,
@@ -204,7 +206,7 @@ def render_homepage(
                    issuing=bool(pq_public_key and pq_witness_enabled and witness_enabled
                                 and witness_policy_matches and status.get('state') == 'authorized'
                                 and status.get('witnessing_permitted') is True))
-    return f"""<!doctype html>
+    header = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -212,7 +214,7 @@ def render_homepage(
   <meta name="description" content="Spurline local-first Nostr relay">
   <meta name="color-scheme" content="light dark">
   <link rel="icon" href="assets/spurline-logo.svg" type="image/svg+xml">
-  <title>Spurline | Local-first Nostr relay</title>
+  <title>{'Witness details' if witness_page else 'Relay overview'} | Spurline</title>
   <style>
     :root {{
       color-scheme: light;
@@ -497,6 +499,30 @@ def render_homepage(
       </div>
       <div class="online">Online</div>
     </header>
+    <nav class="links" aria-label="Relay dashboard">
+      <a href="./">Overview</a><a href="witness">Witness details</a>
+      <a href="statistics">Statistics</a><a href="info">Relay information (JSON)</a>
+    </nav>"""
+
+    if witness_page:
+        receipt = info['automatic_witness']
+        return header + f"""<h1>Witness details</h1>{witness}
+        <section class="panel"><h2>Observation receipts</h2><dl>
+        <div class="row"><dt>Clock mode</dt><dd>{escape(receipt['clock_mode'])}</dd></div>
+        <div class="row"><dt>Publication</dt><dd>{escape(receipt['publication'])}</dd></div>
+        <div class="row"><dt>Receipt version</dt><dd>{int(receipt['receipt_version'])}</dd></div>
+        <div class="row"><dt>PQ subject receipt version</dt><dd>{int(receipt['pq_subject_receipt_version'])}</dd></div>
+        <div class="row"><dt>Status lookup</dt><dd><code>{escape(receipt['status_url'])}</code></dd></div>
+        </dl></section>{pq}</main></body></html>"""
+
+    access = info['spurline_access']
+    labels = {37375: 'Acorn private records', 37376: 'Acorn catalog and wallet state',
+              39991: 'Synthetic test record'}
+    kinds = ''.join(f"<li><strong>{int(rule['kind'])}</strong> · {labels.get(rule['kind'], 'Record')}"
+                    f" — read: {escape(rule['read'])}; authentication: {escape(rule['authentication'])}</li>"
+                    for rule in access['protected_kinds'])
+    limits = info['limitation']
+    return header + f"""
 
     <section class="hero">
       <div>
@@ -522,17 +548,13 @@ def render_homepage(
       </div>
     </section>
 
-    {operator}
-    {witness}
-    {pq}
-
     <div class="grid">
       <section class="panel">
         <h2>Relay details</h2>
         <dl>
           <div class="row"><dt>Status</dt><dd>Online</dd></div>
           <div class="row"><dt>Protocol</dt><dd>Nostr over WebSockets</dd></div>
-          <div class="row"><dt>Stored events</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
+          <div class="row"><dt>Stored events{' (unprotected kinds)' if kinds else ''}</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
           <div class="row"><dt>Statistics updated</dt><dd>{escape(statistics_updated)}</dd></div>
           <div class="row"><dt>Supported NIPs</dt><dd>{values['supported_nips']}</dd></div>
           <div class="row"><dt>Signatures</dt><dd>{values['signature_status']}</dd></div>
@@ -544,17 +566,24 @@ def render_homepage(
       </section>
 
       <section class="panel">
-        <h2>What this relay provides</h2>
-        <ul class="features">
-          <li>Signed event acceptance</li>
-          <li>Stored event replay</li>
-          <li>Live subscription fan-out</li>
-          <li>NIP-01 filter matching</li>
-          <li>Durable event storage</li>
-          <li>Local continuity</li>
-        </ul>
+        <h2>Access and protected kinds</h2>
+        <dl>
+          <div class="row"><dt>Protected reads</dt><dd>{escape(access['enforcement'])}</dd></div>
+          <div class="row"><dt>Challenge on connect</dt><dd>{'Yes' if access['challenge_on_connect'] else 'No'}</dd></div>
+          <div class="row"><dt>Relay-wide authentication required</dt><dd>{'Yes' if limits['auth_required'] else 'No'}</dd></div>
+          <div class="row"><dt>Payment required</dt><dd>{'Yes' if limits['payment_required'] else 'No'}</dd></div>
+          <div class="row"><dt>Restricted writes</dt><dd>{'Yes' if limits['restricted_writes'] else 'No'}</dd></div>
+        </dl>
+        <h3>Protected event kinds</h3>
+        {('<p>The numbers below are kind IDs, not event counts. Event counts for protected kinds are not disclosed. Only the authenticated author can read their events through this relay.</p><ul>' + kinds + '</ul>') if kinds else '<p>No kinds are protected on this relay.</p>'}
       </section>
     </div>
+    {operator}
+    <section class="panel"><h2>Witness and signature capabilities</h2><dl>
+      <div class="row"><dt>Automatic witnessing</dt><dd>{'Enabled' if witness_enabled else 'Disabled'}</dd></div>
+      <div class="row"><dt>Witness authorization</dt><dd>{escape(status.get('state', 'not-authorized'))}</dd></div>
+      <div class="row"><dt>PQ event verification</dt><dd>{'Enabled' if pq_verification_enabled else 'Disabled'}</dd></div>
+    </dl><a href="witness">View witness scope, receipt settings and public signing key</a></section>
 
     <aside class="about">
       Spurline is local-first, not local-only. It gives individuals,

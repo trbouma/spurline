@@ -24,7 +24,7 @@ from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
 from .automatic_witness import AutomaticWitness
 from .storage import EventStorage, SQLiteStorage, StorageError
-from .statistics import StatisticsWorker, render_statistics, updated_label
+from .statistics import StatisticsWorker, public_snapshot, render_statistics, updated_label
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 from .replacement import is_replaceable
 from .retention import RetentionWorker, expired
@@ -397,48 +397,58 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
         info = await asyncio.to_thread(relay_info, configured,
             witness_algorithm=relay.witness.signing_algorithm if relay.witness else None)
         if "text/html" in request.headers.get("accept", "").lower():
-            identity = info["service_identity"]
-            witness_status = await asyncio.to_thread(WitnessAuthorization(configured).show)
-            policy_matches = bool(relay.witness and relay.witness._policy_allows_mode(witness_status))
-            pq_key = relay.witness.pq_key if relay.witness else None
-            profile = None
-            if identity['state'] == 'commissioned' and identity['operator']:
-                profile = await operator_profile(store, identity['operator'])
-            return HTMLResponse(
-                render_homepage(
-                    version=__version__,
-                    stored_events=statistics.snapshot['total'] if statistics.snapshot and not configured.protected_kinds else None,
-                    statistics_updated=updated_label(statistics.snapshot),
-                    relay_url=info["relay"]["websocket_url"],
-                    verify_signatures=configured.verify_signatures,
-                    supported_nips=info["supported_nips"],
-                    service_npub=configured.service_npub,
-                    service_fips_ipv6_address=(
-                        configured.service_fips_ipv6_address
-                    ),
-                    service_management=identity["management"],
-                    service_state=identity["state"],
-                    operator_npub=identity['operator'],
-                    profile=profile,
-                    witness_status=witness_status,
-                    witness_enabled=bool(relay.witness),
-                    pq_witness_enabled=bool(relay.pq_backend and configured.pq_witness_key_file),
-                    witness_policy_matches=policy_matches,
-                    pq_verification_enabled=bool(relay.pq_backend and configured.verify_signatures),
-                    pq_public_key=pq_key.public_key if pq_key else None,
-                    pq_algorithm=pq_key.algorithm if pq_key else None,
-                    witness_kinds=configured.witness_kinds,
-                    configured_witness_algorithm=configured.witness_algorithm,
-                    witness_algorithm=relay.witness.signing_algorithm if relay.witness else None,
-                )
-            )
+            return await dashboard(info)
         return info
+
+    @app.get("/witness", response_class=HTMLResponse)
+    async def witness_page():
+        info = await asyncio.to_thread(relay_info, configured,
+            witness_algorithm=relay.witness.signing_algorithm if relay.witness else None)
+        return await dashboard(info, witness_page=True)
+
+    async def dashboard(info, *, witness_page=False):
+        snapshot = public_snapshot(statistics.snapshot, configured.protected_kinds)
+        identity = info["service_identity"]
+        witness_status = await asyncio.to_thread(WitnessAuthorization(configured).show)
+        policy_matches = bool(relay.witness and relay.witness._policy_allows_mode(witness_status))
+        pq_key = relay.witness.pq_key if relay.witness else None
+        profile = None
+        if not witness_page and identity['state'] == 'commissioned' and identity['operator']:
+            profile = await operator_profile(store, identity['operator'])
+        return HTMLResponse(
+            render_homepage(
+                info=info, witness_page=witness_page,
+                version=__version__,
+                stored_events=snapshot['total'] if snapshot else None,
+                statistics_updated=updated_label(snapshot),
+                relay_url=info["relay"]["websocket_url"],
+                verify_signatures=configured.verify_signatures,
+                supported_nips=info["supported_nips"],
+                service_npub=configured.service_npub,
+                service_fips_ipv6_address=(
+                    configured.service_fips_ipv6_address
+                ),
+                service_management=identity["management"],
+                service_state=identity["state"],
+                operator_npub=identity['operator'],
+                profile=profile,
+                witness_status=witness_status,
+                witness_enabled=bool(relay.witness),
+                pq_witness_enabled=bool(relay.pq_backend and configured.pq_witness_key_file),
+                witness_policy_matches=policy_matches,
+                pq_verification_enabled=bool(relay.pq_backend and configured.verify_signatures),
+                pq_public_key=pq_key.public_key if pq_key else None,
+                pq_algorithm=pq_key.algorithm if pq_key else None,
+                witness_kinds=configured.witness_kinds,
+                configured_witness_algorithm=configured.witness_algorithm,
+                witness_algorithm=relay.witness.signing_algorithm if relay.witness else None,
+            )
+        )
 
     @app.get("/statistics", response_class=HTMLResponse)
     async def statistics_page():
-        # Until scoped aggregates exist, do not expose protected-kind counts.
-        return render_statistics(None if configured.protected_kinds else statistics.snapshot,
-                                 configured.statistics_interval_seconds)
+        return render_statistics(public_snapshot(statistics.snapshot, configured.protected_kinds),
+                                 configured.statistics_interval_seconds, scoped=bool(configured.protected_kinds))
 
     @app.get("/health")
     async def health():

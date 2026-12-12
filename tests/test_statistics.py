@@ -182,3 +182,10 @@ def test_worker_shutdown_waits_for_refresh():
         release.set()
         await asyncio.wait_for(task, 1)
     asyncio.run(run())
+def test_public_snapshot_excludes_protected_counts_without_changing_saved_counts():
+    from spurline.statistics import make_snapshot, public_snapshot
+    saved = make_snapshot(100, [(37375, 900), (1, 3), (37376, 2)])
+    assert public_snapshot(saved, (37375, 37376)) == make_snapshot(100, [(1, 3)])
+    assert public_snapshot(saved, (37375, 37376, 1)) == make_snapshot(100, [])
+    assert public_snapshot(None, (37375,)) is None
+    assert saved['total'] == 905

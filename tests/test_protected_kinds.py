@@ -225,6 +225,12 @@ def test_personal_records_opt_in_and_proofs_unaffected(tmp_path, kind):
     with TestClient(create_app(settings)) as client:
         info = client.get('/info').json()['spurline_access']
         assert {row['kind'] for row in info['protected_kinds']} == {37375,37376,39991}
+        html = client.get('/', headers={'Accept': 'text/html'}).text
+        for row in info['protected_kinds']:
+            assert f"<strong>{row['kind']}</strong>" in html
+        assert 'Stored events (unprotected kinds)' in html
+        notice = 'Event counts for protected kinds are not disclosed.'
+        assert notice in html and notice in client.get('/statistics').text
         with client.websocket_connect('/') as reader, client.websocket_connect('/') as writer:
             nonce = challenge(reader)
             challenge(writer)

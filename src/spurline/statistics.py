@@ -19,6 +19,15 @@ def is_due(snapshot, interval):
     return time.time() - snapshot['collected_at'] >= interval
 
 
+def public_snapshot(snapshot, protected_kinds):
+    """Recompute every public aggregate from unprotected rows only."""
+    if not snapshot or not protected_kinds:
+        return snapshot
+    return make_snapshot(snapshot['collected_at'],
+                         [(row['kind'], row['count']) for row in snapshot['kinds']
+                          if row['kind'] not in protected_kinds])
+
+
 def updated_label(snapshot):
     if not snapshot:
         return 'Awaiting first summary'
@@ -53,7 +62,7 @@ class StatisticsWorker:
                 pass
 
 
-def render_statistics(snapshot, interval):
+def render_statistics(snapshot, interval, *, scoped=False):
     from .homepage import _spurline_logo
     colors = ['#2864c5', '#b34a32', '#27816e', '#9366ae', '#b08019', '#428dba', '#a64578', '#637529', '#737373']
     total = snapshot['total'] if snapshot else None
@@ -87,10 +96,10 @@ header svg {{width:40px;height:40px}} a {{color:#225cb0}} header a {{margin-left
 @media(prefers-color-scheme:dark) {{body {{background:#171c20;color:#edf2f4}} .muted {{color:#aebbc3}} a {{color:#95bcff}}}}
 </style></head><body><main>
 <header>{_spurline_logo()}<strong>Spurline relay</strong><a href="/">Relay home</a></header>
-<h1>Event statistics</h1><p class="muted">All retained events, including replacement history, deletion-hidden records and witness receipts.</p>
+<h1>Event statistics</h1><p class="muted">{'Event counts for protected kinds are not disclosed. All totals, percentages and charts on this page cover only unprotected kinds.' if scoped else 'All retained events, including replacement history, deletion-hidden records and witness receipts.'}</p>
 <section class="summary"><div>Stored events</div><div class="total">{format(total, ',') if total is not None else 'Unavailable'}</div>
 <div>Last updated: {escape(updated_label(snapshot))}</div>
 <div class="muted">Refresh interval: {interval // 60:,} minutes.{' Summary is overdue; showing the last saved results.' if stale else ''}</div></section>
 <section><h2>Distribution by kind</h2><div class="distribution">{chart}<ul>{''.join(legend)}</ul></div></section>
-<section><h2>All event kinds</h2><div class="table-scroll"><table><thead><tr><th scope="col">Kind</th><th scope="col">Events</th><th scope="col">Share</th></tr></thead><tbody>{rows}</tbody></table></div></section>
+<section><h2>{'Unprotected event kinds' if scoped else 'All event kinds'}</h2><div class="table-scroll"><table><thead><tr><th scope="col">Kind</th><th scope="col">Events</th><th scope="col">Share</th></tr></thead><tbody>{rows}</tbody></table></div></section>
 </main></body></html>'''

@@ -61,6 +61,9 @@ def test_uncommissioned_does_not_claim_operator_authorization(tmp_path):
         assert 'Operator relationship verified' not in html
         assert 'Operator authorization</h2>' not in html
         assert 'Uncommissioned profile name' not in html
+        assert 'href="witness"' in html and 'No kinds are protected' in html
+        assert 'No active PQ witness signing key' not in html
+        html = client.get('/witness').text
         assert 'Authorization</dt><dd>Not authorized' in html
         assert 'PQ event verification</dt><dd>Disabled' in html
         assert 'No active PQ witness signing key is loaded' in html
@@ -141,7 +144,9 @@ def test_public_pq_signing_key_details(algorithm, size):
     ('authorized', True, False, 'Not issuing'),
 ])
 def test_homepage_pq_issuance_requires_authorization(state, policy_matches, enabled, expected):
-    html = render_homepage(version='test', relay_url='ws://localhost', verify_signatures=True,
+    html = render_homepage(info={'automatic_witness': {'clock_mode':'system', 'publication':'local',
+        'receipt_version':1, 'pq_subject_receipt_version':5, 'status_url':'/test'}},
+        witness_page=True, version='test', relay_url='ws://localhost', verify_signatures=True,
         supported_nips=[1], service_npub=None, service_fips_ipv6_address=None,
         service_management='local', service_state='commissioned',
         witness_status={'state': state, 'witnessing_permitted': True},
