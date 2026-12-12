@@ -13,6 +13,7 @@ from stroma import Keys
 from .events import validate_event
 from .storage import StorageError
 from .pq import PQ_PROFILES
+from .statistics import disclosure_notice
 
 
 def render_pq(*, verification_enabled=False, public_key=None, algorithm=None,
@@ -178,6 +179,7 @@ def render_homepage(
     witness_algorithm: str | None = None,
     configured_witness_algorithm: str = 'auto',
     stored_events: int | None = None,
+    protected_total: int | None = None,
     statistics_updated: str = 'Awaiting first summary',
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
@@ -554,7 +556,8 @@ def render_homepage(
         <dl>
           <div class="row"><dt>Status</dt><dd>Online</dd></div>
           <div class="row"><dt>Protocol</dt><dd>Nostr over WebSockets</dd></div>
-          <div class="row"><dt>Stored events{' (unprotected kinds)' if kinds else ''}</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
+          <div class="row"><dt>Stored events{' (public kinds)' if len(access['protected_kinds']) == 1 else ''}</dt><dd>{format(stored_events, ',') if stored_events is not None else 'Unavailable'}</dd></div>
+          {f'<div class="row"><dt>Protected events (combined)</dt><dd>{protected_total:,}</dd></div>' if protected_total is not None else ''}
           <div class="row"><dt>Statistics updated</dt><dd>{escape(statistics_updated)}</dd></div>
           <div class="row"><dt>Supported NIPs</dt><dd>{values['supported_nips']}</dd></div>
           <div class="row"><dt>Signatures</dt><dd>{values['signature_status']}</dd></div>
@@ -575,7 +578,7 @@ def render_homepage(
           <div class="row"><dt>Restricted writes</dt><dd>{'Yes' if limits['restricted_writes'] else 'No'}</dd></div>
         </dl>
         <h3>Protected event kinds</h3>
-        {('<p>The numbers below are kind IDs, not event counts. Event counts for protected kinds are not disclosed. Only the authenticated author can read their events through this relay.</p><ul>' + kinds + '</ul>') if kinds else '<p>No kinds are protected on this relay.</p>'}
+        {('<p>The numbers below are kind IDs, not event counts. ' + disclosure_notice(len(access['protected_kinds'])) + ' Only the authenticated author can read their events through this relay.</p><ul>' + kinds + '</ul>') if kinds else '<p>No kinds are protected on this relay.</p>'}
       </section>
     </div>
     {operator}

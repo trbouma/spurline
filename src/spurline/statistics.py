@@ -20,12 +20,24 @@ def is_due(snapshot, interval):
 
 
 def public_snapshot(snapshot, protected_kinds):
-    """Recompute every public aggregate from unprotected rows only."""
+    """Strip protected rows; release a combined count only for multiple kinds."""
     if not snapshot or not protected_kinds:
         return snapshot
-    return make_snapshot(snapshot['collected_at'],
+    result = make_snapshot(snapshot['collected_at'],
                          [(row['kind'], row['count']) for row in snapshot['kinds']
                           if row['kind'] not in protected_kinds])
+    if len(set(protected_kinds)) >= 2:
+        result['protected_total'] = snapshot['total'] - result['total']
+        result['total'] = snapshot['total']
+    return result
+
+
+def disclosure_notice(protected_count):
+    if protected_count == 1:
+        return 'Only public kinds are counted. An overall total would reveal the count for the single protected kind.'
+    if protected_count > 1:
+        return 'Protected events are included in the overall total but are not broken down by kind.'
+    return 'All retained events, including replacement history, deletion-hidden records and witness receipts.'
 
 
 def updated_label(snapshot):
@@ -62,7 +74,7 @@ class StatisticsWorker:
                 pass
 
 
-def render_statistics(snapshot, interval, *, scoped=False):
+def render_statistics(snapshot, interval, *, protected_count=0):
     from .homepage import _spurline_logo
     colors = ['#2864c5', '#b34a32', '#27816e', '#9366ae', '#b08019', '#428dba', '#a64578', '#637529', '#737373']
     total = snapshot['total'] if snapshot else None
@@ -70,17 +82,22 @@ def render_statistics(snapshot, interval, *, scoped=False):
     chart_rows = [(str(r['kind']), r['count']) for r in counts[:8]]
     if len(counts) > 8:
         chart_rows.append(('Other', sum(r['count'] for r in counts[8:])))
+    combined = snapshot.get('protected_total') if snapshot else None
+    if combined:
+        chart_rows.append(('Protected events (combined)', combined))
     segments, legend, start = [], [], 0
     for index, (kind, count) in enumerate(chart_rows):
         end = start + count / total * 100 if total else start
-        color = colors[index]
+        color = colors[index % len(colors)] if kind != 'Protected events (combined)' else '#596271'
         segments.append(f'{color} {start:.8f}% {end:.8f}%')
         legend.append(f'<li><span class="swatch" style="background:{color}"></span>'
-                      f'{"Kind " if kind != "Other" else ""}{kind}: {count:,} ({count / total:.2%})</li>')
+                      f'{"Kind " if kind.isdigit() else ""}{kind}: {count:,} ({count / total:.2%})</li>')
         start = end
     chart = (f'<div class="pie" role="img" aria-label="Stored events by kind; values in adjacent legend and table" '
              f'style="background:conic-gradient({",".join(segments)})"></div>') if total else '<p>No stored events.</p>' if snapshot else '<p>Statistics are not available yet.</p>'
     rows = ''.join(f'<tr><th scope="row">{r["kind"]}</th><td>{r["count"]:,}</td><td>{r["count"]/total:.2%}</td></tr>' for r in counts)
+    if combined is not None:
+        rows += f'<tr><th scope="row">Protected events (combined)</th><td>{combined:,}</td><td>{combined / total if total else 0:.2%}</td></tr>'
     stale = bool(snapshot and is_due(snapshot, interval))
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -96,10 +113,10 @@ header svg {{width:40px;height:40px}} a {{color:#225cb0}} header a {{margin-left
 @media(prefers-color-scheme:dark) {{body {{background:#171c20;color:#edf2f4}} .muted {{color:#aebbc3}} a {{color:#95bcff}}}}
 </style></head><body><main>
 <header>{_spurline_logo()}<strong>Spurline relay</strong><a href="/">Relay home</a></header>
-<h1>Event statistics</h1><p class="muted">{'Event counts for protected kinds are not disclosed. All totals, percentages and charts on this page cover only unprotected kinds.' if scoped else 'All retained events, including replacement history, deletion-hidden records and witness receipts.'}</p>
-<section class="summary"><div>Stored events</div><div class="total">{format(total, ',') if total is not None else 'Unavailable'}</div>
+<h1>Event statistics</h1><p class="muted">{disclosure_notice(protected_count)}</p>
+<section class="summary"><div>{'Stored events (public kinds)' if protected_count == 1 else 'Total stored events'}</div><div class="total">{format(total, ',') if total is not None else 'Unavailable'}</div>
 <div>Last updated: {escape(updated_label(snapshot))}</div>
 <div class="muted">Refresh interval: {interval // 60:,} minutes.{' Summary is overdue; showing the last saved results.' if stale else ''}</div></section>
 <section><h2>Distribution by kind</h2><div class="distribution">{chart}<ul>{''.join(legend)}</ul></div></section>
-<section><h2>{'Unprotected event kinds' if scoped else 'All event kinds'}</h2><div class="table-scroll"><table><thead><tr><th scope="col">Kind</th><th scope="col">Events</th><th scope="col">Share</th></tr></thead><tbody>{rows}</tbody></table></div></section>
+<section><h2>Public kinds{' and protected aggregate' if protected_count > 1 else ''}</h2><div class="table-scroll"><table><thead><tr><th scope="col">Kind or group</th><th scope="col">Events</th><th scope="col">Share</th></tr></thead><tbody>{rows}</tbody></table></div></section>
 </main></body></html>'''

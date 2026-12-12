@@ -182,10 +182,38 @@ def test_worker_shutdown_waits_for_refresh():
         release.set()
         await asyncio.wait_for(task, 1)
     asyncio.run(run())
+
+
 def test_public_snapshot_excludes_protected_counts_without_changing_saved_counts():
     from spurline.statistics import make_snapshot, public_snapshot
     saved = make_snapshot(100, [(37375, 900), (1, 3), (37376, 2)])
-    assert public_snapshot(saved, (37375, 37376)) == make_snapshot(100, [(1, 3)])
-    assert public_snapshot(saved, (37375, 37376, 1)) == make_snapshot(100, [])
+    assert public_snapshot(saved, ()) == saved
+    assert public_snapshot(saved, (37375,)) == make_snapshot(100, [(1, 3), (37376, 2)])
+    grouped = public_snapshot(saved, (37375, 37376))
+    assert grouped == dict(make_snapshot(100, [(1, 3)]), total=905, protected_total=902)
+    page = render_statistics(grouped, 3600, protected_count=2)
+    assert 'Protected events (combined)</th><td>902</td><td>99.67%' in page
+    assert '37375' not in page and '37376' not in page
+    empty = render_statistics(public_snapshot(make_snapshot(100, []), (37375, 37376)), 3600, protected_count=2)
+    assert 'Protected events (combined)</th><td>0</td>' in empty
     assert public_snapshot(None, (37375,)) is None
     assert saved['total'] == 905
+
+
+@pytest.mark.parametrize('kinds', [(37375,), (37375, 37376)])
+def test_aggregate_visibility_on_both_pages(tmp_path, monkeypatch, kinds):
+    app = create_app(replace(settings_for(tmp_path), public_url='wss://relay.example', protected_kinds=kinds))
+    async def idle():
+        pass
+    monkeypatch.setattr(app.state.statistics, 'run', idle)
+    app.state.statistics.snapshot = make_snapshot(100, [(37375, 1500), (1, 300)])
+    with TestClient(app) as client:
+        for path in ['/', '/statistics']:
+            page = client.get(path, headers={'accept': 'text/html'}).text
+            if len(kinds) == 1:
+                assert 'Stored events (public kinds)' in page and '>300<' in page
+                assert '1,500' not in page and '1,800' not in page
+                assert 'Protected events (combined)' not in page
+            else:
+                assert 'Protected events (combined)' in page
+                assert '>1,500<' in page and '>1,800<' in page

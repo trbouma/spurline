@@ -93,8 +93,9 @@ operators retain database/filesystem access. Public events, including a user's
 own public deletion requests or deliberate references, can reveal identifiers
 and activity. This is restricted event retrieval, not full metadata anonymity.
 
-Public aggregate statistics exclude all configured protected kinds, including the
-canary when enabled. The internal snapshot still includes all kinds.
+With a single protected kind, public statistics exclude its events entirely.
+With multiple configured protected kinds, their counts appear only as one
+combined group included in the overall total. The saved snapshot is unchanged.
 Configuring the canary as an automatic witness subject is rejected, avoiding new
 public receipts for it. Previously public receipts/copies are not retroactively
 hidden. General relay synchronization is still a design, not a runtime path;
@@ -166,4 +167,4 @@ advertisement is not proof of enforcement; an unknown or failed test is not a pa
 For rollback to canary-only, set `SPURLINE_PROTECTED_KINDS=39991` and recreate
 the relay. That explicitly makes retained 37375/37376 ciphertext public again;
 it does not delete records or undo copies. 7375/7380 access remains unchanged
-throughout. Public statistics omit the counts of any kinds still protected.
+throughout. Public statistics never list an individual protected kind's count.

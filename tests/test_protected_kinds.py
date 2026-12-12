@@ -228,8 +228,7 @@ def test_personal_records_opt_in_and_proofs_unaffected(tmp_path, kind):
         html = client.get('/', headers={'Accept': 'text/html'}).text
         for row in info['protected_kinds']:
             assert f"<strong>{row['kind']}</strong>" in html
-        assert 'Stored events (unprotected kinds)' in html
-        notice = 'Event counts for protected kinds are not disclosed.'
+        notice = 'Protected events are included in the overall total but are not broken down by kind.'
         assert notice in html and notice in client.get('/statistics').text
         with client.websocket_connect('/') as reader, client.websocket_connect('/') as writer:
             nonce = challenge(reader)

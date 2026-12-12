@@ -420,6 +420,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                 info=info, witness_page=witness_page,
                 version=__version__,
                 stored_events=snapshot['total'] if snapshot else None,
+                protected_total=snapshot.get('protected_total') if snapshot else None,
                 statistics_updated=updated_label(snapshot),
                 relay_url=info["relay"]["websocket_url"],
                 verify_signatures=configured.verify_signatures,
@@ -448,7 +449,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
     @app.get("/statistics", response_class=HTMLResponse)
     async def statistics_page():
         return render_statistics(public_snapshot(statistics.snapshot, configured.protected_kinds),
-                                 configured.statistics_interval_seconds, scoped=bool(configured.protected_kinds))
+                                 configured.statistics_interval_seconds, protected_count=len(set(configured.protected_kinds)))
 
     @app.get("/health")
     async def health():

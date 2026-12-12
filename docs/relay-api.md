@@ -9,8 +9,11 @@ description: Spurline HTTP and WebSocket surface.
 
 Open `/` for relay identity, access policy and active protected kinds;
 `/witness` for authorization, signing keys and observation receipt settings; and
-`/statistics` for aggregate activity. When protection is active, both pages count
-only unprotected kinds from the saved summary. Relay information is available as JSON at `/info`.
+`/statistics` for aggregate activity. Public kinds are counted individually.
+With two or more configured protected kinds, totals include them as one combined
+group. With exactly one, both pages show only public statistics: publishing the
+overall total would reveal the protected count by subtraction. Relay information
+is available as JSON at `/info`.
 
 ## Retention
 
