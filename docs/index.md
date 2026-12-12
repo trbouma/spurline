@@ -1,6 +1,6 @@
 ---
 title: Spurline
-description: A local-first relay for individuals and communities.
+description: A Nostr relay for public events, private records, and verifiable observations.
 ---
 
 <section class="spurline-hero" markdown>
@@ -9,9 +9,11 @@ description: A local-first relay for individuals and communities.
 
 <img class="spurline-hero-mark" src="assets/spurline-logo.svg" alt="Spurline logo">
 
-<p class="spurline-tagline">A local-first relay for individuals and communities.</p>
+<p class="spurline-tagline">A Nostr relay for public events, private records, and verifiable observations.</p>
 
-<p class="spurline-intro">Spurline is a lightweight Python Nostr relay built for local continuity and control. It works with the broader relay network and the local mesh without needing to duplicate all of it.</p>
+<p class="spurline-intro">Spurline lets you publish events openly and restrict selected encrypted records to authenticated reads by their authors. When authorized as a witness, the relay can also issue a signed receipt showing that it observed a specific event—not that it endorses the event’s contents.</p>
+
+<p class="spurline-intro">Run Spurline locally or connect it to the wider Nostr network. You decide which records your relay serves, which it protects, and which events it witnesses.</p>
 
 [Why Spurline?](why-spurline.md){ .md-button .md-button--primary }
 [Get started](getting-started.md){ .md-button }
