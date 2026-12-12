@@ -5,6 +5,10 @@ description: Enable experimental ML-DSA-44 records and operator-authorized PQ wi
 
 # Post Quantum Records and Receipts
 
+For the distinction between PQ signatures, restricted ciphertext retrieval and
+the remaining encryption/authentication migration, see the
+[quantum-threat defense-in-depth policy brief](policy-briefs/quantum-threat-defense-in-depth.md).
+
 For a plain-language account of the deployed test, the three key roles, and
 the authorization process, see the [December 2026 remote PQ witness milestone](pq-witness-milestone.md).
 

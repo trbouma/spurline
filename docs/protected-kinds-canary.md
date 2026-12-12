@@ -1,5 +1,10 @@
 # Protected kinds canary
 
+For the policy rationale and quantum-threat limitations, see
+[Reducing quantum-era exposure through defense in depth](policy-briefs/quantum-threat-defense-in-depth.md).
+Protected reads reduce ciphertext exposure; they do not upgrade NIP-44 encryption
+or classical NIP-42 authentication to post-quantum security.
+
 ## Scope
 
 This release implements NIP-42 and opt-in author-only reads for **39991, 37375

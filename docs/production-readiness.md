@@ -26,6 +26,17 @@ Continue running **one relay process**. PostgreSQL storage does not provide shar
 live fan-out between processes. High availability and horizontal scaling are later
 work, not something to enable by increasing Uvicorn workers.
 
+## Quantum-threat scope
+
+The [defense-in-depth policy brief](policy-briefs/quantum-threat-defense-in-depth.md)
+documents the implemented exposure-reduction controls and the remaining migration
+work. Personal-record protection is not post-quantum encryption: current NIP-44
+and NIP-42 share classical-key dependencies. PQ event signatures do not upgrade
+record confidentiality, AUTH, custody or transport. Private-network deployment,
+backup controls and a reviewed cryptographic migration remain separate gates.
+Operator-reported successful OakGate use is a deployment observation, not an
+independent audit or completed worker/recovery acceptance matrix.
+
 ## Delivery sequence
 
 | Stage | Deliverable | Exit gate |

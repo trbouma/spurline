@@ -31,6 +31,9 @@ theme:
         name: Use light mode
 nav:
   - Home: index.md
+  - Policy Briefs:
+      - Overview: policy-briefs/index.md
+      - Quantum Threat and Defense in Depth: policy-briefs/quantum-threat-defense-in-depth.md
   - Understand Spurline:
       - Why Spurline?: why-spurline.md
       - Runtime Model: runtime-model.md

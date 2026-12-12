@@ -59,6 +59,16 @@ subscriptions within the relay's retention policy, and served through FastAPI.
 For deployment gates and the work toward predictable production operation, see
 the [production-readiness roadmap](production-readiness.md).
 
+## Private ciphertext need not be public
+
+Spurline supports opt-in author-only reads for Acorn personal records and
+catalogs, alongside public relay traffic. This reduces unauthorized ciphertext
+collection without requiring the relay to decrypt records. It complements,
+rather than replaces, encryption and post-quantum migration.
+
+[Read the quantum-threat policy brief](policy-briefs/quantum-threat-defense-in-depth.md)
+and the [protected-kinds deployment guide](protected-kinds-canary.md).
+
 ## Part of the Mainstay product family
 
 Spurline is an independently useful sibling in the Mainstay product family.

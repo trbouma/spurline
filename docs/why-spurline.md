@@ -65,6 +65,19 @@ local-first runtime for keys, funds, records, storage, events, and continuity.
 failure domain, while standard Nostr events allow compatible applications and
 infrastructure to publish, query, replicate, and synchronize through it.
 
+## A relay boundary for private records
+
+Encrypted storage and public retrieval are separate choices. Spurline can apply
+author-only read policy to selected Acorn personal-record kinds while continuing
+to serve public events. Enforcement covers historical queries and live delivery,
+not merely the application's record-list page.
+
+This is a practical differentiator for personal and organizational deployments:
+reduce avoidable ciphertext exposure without giving the relay decryption keys.
+It does not make classical encryption or authentication quantum-resistant.
+See the [defense-in-depth policy brief](policy-briefs/quantum-threat-defense-in-depth.md)
+for the implemented controls, shared-key limitations and migration priorities.
+
 ## Toward Lockbox
 
 The long-term packaging direction is Lockbox: the hardware-first appliance that
