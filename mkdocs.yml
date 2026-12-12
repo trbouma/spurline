@@ -38,6 +38,7 @@ nav:
       - PostgreSQL Storage Design: postgresql-profile-qualified-storage.md
       - Selective Relay Synchronization: selective-relay-synchronization.md
       - NIP-42 Access Control Design: nip42-access-control.md
+      - Protected Kinds Design: author-restricted-private-kinds.md
       - Optional Post Quantum Anchors: post-quantum-anchor-events.md
       - Append Only Evidence Policy: append-only-evidence-policy.md
       - Automatic Observation Receipts: automatic-observation-receipts.md

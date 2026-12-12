@@ -40,6 +40,12 @@ NIP-42 client authentication and approved-key access are currently a
 The proposal keeps enforcement off by default and gates rollout on Acorn/OakGate
 compatibility, including gift-wrapped records and background payment workers.
 
+The proposed [protected-kinds policy](author-restricted-private-kinds.md)
+would require author authentication to retrieve configured private kinds such as
+37375. This restriction and its proposed versioned NIP-11 advertisement are not
+currently implemented. Protected kinds describe access restrictions, not whether
+the stored event content is encrypted.
+
 ## HTTP
 
 ```text

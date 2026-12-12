@@ -7,6 +7,11 @@ admission behavior, enable enforcement, or remove existing records. Enforcement
 must remain **off by default**, including upgrades of existing installations.
 The configuration concepts below are proposals, not currently supported settings.
 
+The companion [protected-kinds design](author-restricted-private-kinds.md)
+specifies an initial owner-only read policy for Acorn kind 37375, including broad
+queries, live delivery, synchronization boundaries and private-network guidance.
+It is also documentation only, not implemented enforcement.
+
 Spurline is intended to preserve records for individuals, applications and
 communities, not necessarily accept unlimited traffic from the entire network.
 [NIP-42](https://github.com/nostr-protocol/nips/blob/master/42.md) supplies a
