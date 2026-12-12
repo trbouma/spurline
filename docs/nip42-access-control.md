@@ -2,15 +2,15 @@
 
 ## Status and purpose
 
-Design proposal, 11 December 2026. This note does not implement AUTH, change
-admission behavior, enable enforcement, or remove existing records. Enforcement
-must remain **off by default**, including upgrades of existing installations.
-The configuration concepts below are proposals, not currently supported settings.
+Design proposal, 11 December 2026; status updated 12 December. A narrow
+[protected-kind canary](protected-kinds-canary.md) now implements NIP-42 AUTH and
+author-only reads for kind 39991. It is **off by default**. General membership,
+approved-write/forwarding grants and observe mode below remain proposals.
 
 The companion [protected-kinds design](author-restricted-private-kinds.md)
 specifies an initial owner-only read policy for Acorn kind 37375, including broad
 queries, live delivery, synchronization boundaries and private-network guidance.
-It is also documentation only, not implemented enforcement.
+Only its kind-39991 canary is implemented; kind 37375 remains unprotected.
 
 Spurline is intended to preserve records for individuals, applications and
 communities, not necessarily accept unlimited traffic from the entire network.

@@ -2,15 +2,17 @@
 
 ## Status and purpose
 
-Design proposal, 12 December 2026. **Not implemented.** This note adds no runtime
-settings, changes no existing access, and does not claim that deployed Spurline
-protects ciphertext from retrieval. It specializes the
+Updated 12 December 2026. **Canary-only implementation; off by default.**
+Kind 39991 is the only permitted protected kind in this release. See the
+[canary runbook](protected-kinds-canary.md) for configuration and tests. The broader
+policy below remains the design target; it does not imply that existing deployments
+have enabled protection. This specializes the
 [NIP-42 access-control design](nip42-access-control.md), rather than replacing it.
 
-The initial application is Acorn's encrypted private records in kind **37375**.
-An operator could designate that kind as author-restricted while continuing to
-serve public OpenETR anchors and witness records. Kind 37375 is an Acorn usage;
-its number does not itself establish a universal Nostr confidentiality rule.
+The eventual application is Acorn's encrypted private records in kind **37375**.
+That kind is explicitly disallowed in the current configuration: wallet flows
+remain unchanged. The synthetic kind-39991 canary exercises addressable replacement
+semantics first. Neither number establishes a universal Nostr confidentiality rule.
 
 **Encryption protects contents; read authorization limits access to ciphertext.**
 The relay never receives the user's nsec, derives their encryption keys or
@@ -52,19 +54,20 @@ reads for kind 37375 or standardize a list of author-restricted kinds. A shared
 policy-discovery convention could be proposed later; any initial Spurline metadata
 must be explicitly namespaced and documented as an extension, not a standard field.
 
-## Proposed relay-information advertisement
+## Relay-information advertisement
 
 Use the NIP-11 relay information document for discovery, with a versioned
-Spurline extension. The following is a **draft example**, not an implemented
-response or supported configuration syntax:
+Spurline extension. The following shows the enabled canary response; it is not
+a standard NIP-11 field or configuration syntax:
 
 ```json
 {
   "spurline_access": {
     "version": 1,
     "enforcement": "enforced",
+    "challenge_on_connect": true,
     "protected_kinds": [
-      {"kind": 37375, "read": "author", "authentication": "nip42"}
+      {"kind": 39991, "read": "author", "authentication": "nip42"}
     ]
   }
 }
@@ -80,7 +83,7 @@ Keep standard NIP-11 fields truthful: `auth_required=true` means authentication
 is required before other actions, not merely that one kind is protected. A relay
 with public access and selected protected kinds may advertise false while still
 requiring AUTH for those kinds. Supporting NIP-42 alone says nothing about the
-per-kind read policy. The proposed extension supplies that finer description.
+per-kind read policy. The experimental extension supplies that finer description.
 
 Advertisement is a relay claim, not proof of correct enforcement, commissioning
 or a trust grant. Missing or unrecognized metadata does not prove public access.
@@ -94,10 +97,10 @@ from a QR code or another user's event is not automatically trusted to learn the
 wallet's identity. The current Acorn implementation uses an explicit URL list;
 automatic NIP-11 protected-kinds discovery remains future work.
 
-Before shipping discovery, specify immediate challenge behavior for approved
-clients selecting required-auth mode on a mixed public/private relay. Otherwise
-the client could wait for AUTH while the relay waits for a protected REQ. Test
-that handshake explicitly; a per-kind advertisement alone does not resolve it.
+The canary sends an immediate challenge on every connection, advertised by
+`challenge_on_connect`, while continuing to serve public kinds without AUTH.
+This supports Stroma's required-auth mode without a handshake deadlock. Acorn's
+automatic metadata discovery remains future work.
 
 ## Initial rule
 
@@ -210,7 +213,9 @@ confidentiality, not as a guarantee against harvest-now/decrypt-later attacks.
 
 ## Configuration and rollout
 
-Exact setting names and CLI syntax are deferred. Required configuration concepts:
+The canary uses `SPURLINE_PROTECTED_KINDS=39991` and `SPURLINE_PUBLIC_URL`.
+Its empty default is off; it has no observe mode or arbitrary-kind configuration.
+The following broader configuration concepts remain future work:
 
 - An explicit set of protected kinds; 37375 is the first canary candidate.
 - Off, observe and enforce behavior consistent with the broader access design.

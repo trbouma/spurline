@@ -16,11 +16,11 @@ def is_witness_kind(kind):
     return type(kind) is int and 0 <= kind <= 65535 and kind != 1418
 
 
-def _witness_kinds(value):
+def _witness_kinds(value, setting='SPURLINE_WITNESS_KINDS'):
     try:
         kinds = tuple(int(part.strip()) for part in value.split(','))
     except ValueError:
-        raise ValueError('SPURLINE_WITNESS_KINDS must be comma-separated integers') from None
+        raise ValueError(f'{setting} must be comma-separated integers') from None
     return tuple(sorted(set(kinds)))
 
 
@@ -38,6 +38,7 @@ class Settings:
     gift_wrap_retention_days: int = 30
     verify_signatures: bool = True
     public_url: str | None = None
+    protected_kinds: tuple[int, ...] = ()
     service_nsec: str | None = None
     service_management: str = "independent"
     witness_enabled: bool = False
@@ -56,6 +57,15 @@ class Settings:
     verification_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:
+        from .access import CANARY_KIND, relay_url
+        if self.protected_kinds not in ((), (CANARY_KIND,)):
+            raise ValueError('Only canary kind 39991 may be protected in this release; wallet kinds are unchanged')
+        if self.protected_kinds:
+            relay_url(self.public_url)
+            if not self.verify_signatures:
+                raise ValueError('Protected kinds require signature verification')
+            if set(self.protected_kinds) & set(self.witness_kinds):
+                raise ValueError('Protected kinds cannot be automatically witnessed')
         from .retention import policies
         policies(self.gift_wrap_retention_days)
         if (type(self.statistics_interval_seconds) is not int or self.statistics_interval_seconds < 60
@@ -119,6 +129,8 @@ class Settings:
     @classmethod
     def from_env(cls) -> Settings:
         return cls(
+            protected_kinds=_witness_kinds(os.getenv('SPURLINE_PROTECTED_KINDS', ''), 'SPURLINE_PROTECTED_KINDS')
+                if os.getenv('SPURLINE_PROTECTED_KINDS', '').strip() else (),
             database_url=os.getenv('SPURLINE_DATABASE_URL') or None,
             postgres_pool_size=int(os.getenv('SPURLINE_POSTGRES_POOL_SIZE', '4')),
             postgres_timeout_seconds=float(os.getenv('SPURLINE_POSTGRES_TIMEOUT_SECONDS', '5')),

@@ -37,7 +37,7 @@ class EventStorage(Protocol):
         """Commit an event and its tags/deletions atomically; False for duplicates."""
         ...
 
-    async def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]:
+    async def query(self, filters: list[dict[str, Any]], *, read_scope=None) -> list[StoredEvent]:
         """Return visible replacement winners, timestamp descending and ID ascending."""
         ...
 
@@ -94,8 +94,10 @@ class SQLiteStorage:
         except (sqlite3.Error, OverflowError) as exc:
             raise StorageError("SQLite save failed") from exc
 
-    async def query(self, filters: list[dict[str, Any]]) -> list[StoredEvent]:
+    async def query(self, filters: list[dict[str, Any]], *, read_scope=None) -> list[StoredEvent]:
         try:
+            if read_scope is not None:
+                return await asyncio.to_thread(self._store.query, filters, int(time.time()), read_scope)
             return await asyncio.to_thread(self._store.query, filters, int(time.time()))
         except (sqlite3.Error, OverflowError) as exc:
             raise StorageError("SQLite query failed") from exc

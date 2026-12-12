@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import sqlite3
+import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from .statistics import StatisticsWorker, render_statistics, updated_label
 from .pq import PQ_PROFILE, PQ_PROFILES, load_backend
 from .replacement import is_replaceable
 from .retention import RetentionWorker, expired
+from .access import ReadScope, AUTH_KIND, relay_url
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +43,7 @@ class RelayService:
     def __init__(self, store: EventStorage, *, verify_signatures: bool = True,
                  pq_backend=None, max_message_bytes=1048576, verification_concurrency=4,
                  verification_queue_limit=64, verification_wait_seconds=5.0,
-                 gift_wrap_retention_days=30) -> None:
+                 gift_wrap_retention_days=30, protected_kinds=(), public_url=None) -> None:
         self.store = store
         self.gift_wrap_retention_days = gift_wrap_retention_days
         configure_retention = getattr(store, 'configure_retention', None)
@@ -57,6 +60,10 @@ class RelayService:
         self.verification_wait_seconds = verification_wait_seconds
         self.verification_waiters = 0
         self.connections: dict[WebSocket, SubscriptionMap] = {}
+        self.protected_kinds = protected_kinds
+        self.public_url = relay_url(public_url) if protected_kinds else None
+        self.authentication = {}
+        self.read_scopes = {}
 
     @asynccontextmanager
     async def verification_slot(self):
@@ -100,9 +107,19 @@ class RelayService:
     async def connect(self, websocket: WebSocket) -> None:
         await websocket.accept()
         self.connections[websocket] = {}
+        if self.protected_kinds:
+            self.authentication[websocket] = {'challenge': secrets.token_hex(32), 'keys': set(), 'attempts': 0}
+            self.read_scopes[websocket] = {}
+            try:
+                await websocket.send_json(['AUTH', self.authentication[websocket]['challenge']])
+            except BaseException:
+                self.disconnect(websocket)
+                raise
 
     def disconnect(self, websocket: WebSocket) -> None:
         self.connections.pop(websocket, None)
+        self.authentication.pop(websocket, None)
+        self.read_scopes.pop(websocket, None)
 
     async def handle_message(self, websocket: WebSocket, message: str) -> None:
         if len(message) > self.max_message_bytes or len(message.encode('utf-8')) > self.max_message_bytes:
@@ -119,6 +136,8 @@ class RelayService:
             return
 
         match payload[0]:
+            case "AUTH" if self.protected_kinds:
+                await self._handle_auth(websocket, payload)
             case "EVENT":
                 await self._handle_event(websocket, payload)
             case "REQ":
@@ -128,6 +147,43 @@ class RelayService:
             case _:
                 await websocket.send_json(["NOTICE", f"unsupported command: {payload[0]}"])
 
+    async def _handle_auth(self, websocket, payload):
+        state = self.authentication[websocket]
+        state['attempts'] += 1
+        raw = payload[1] if len(payload) == 2 and isinstance(payload[1], dict) else {}
+        event_id = raw.get('id', '')
+        if not isinstance(event_id, str) or len(event_id) != 64:
+            event_id = ''
+        if state['attempts'] > 8:
+            await websocket.send_json(['OK', event_id, False, 'rate-limited: AUTH attempt limit'])
+            await websocket.close(code=1008)
+            raise WebSocketDisconnect(code=1008)
+        try:
+            if len(json.dumps(raw).encode()) > 8192 or raw.get('kind') != AUTH_KIND:
+                raise ValueError('invalid AUTH')
+            # AUTH remains classical and always verified, independently of PQ
+            # event acceptance and any ordinary verification configuration.
+            async with self.verification_slot():
+                event = await self._native_work(validate_event, raw, verify_signature=True)
+            if abs(int(time.time()) - event.created_at) > 300:
+                raise ValueError('AUTH timestamp outside window')
+            challenges = [tag for tag in event.tags if tag and tag[0] == 'challenge']
+            relays = [tag for tag in event.tags if tag and tag[0] == 'relay']
+            if challenges != [['challenge', state['challenge']]] or len(relays) != 1 or len(relays[0]) != 2:
+                raise ValueError('AUTH binding mismatch')
+            if relay_url(relays[0][1]) != self.public_url:
+                raise ValueError('AUTH relay mismatch')
+            if event.pubkey not in state['keys'] and len(state['keys']) >= 4:
+                raise ValueError('AUTH principal limit')
+        except VerificationAdmissionRejected:
+            await websocket.send_json(['OK', event_id, False, 'rate-limited: AUTH verification capacity'])
+            return
+        except (ValueError, TypeError, RuntimeError):
+            await websocket.send_json(['OK', event_id, False, 'invalid: authentication proof rejected'])
+            return
+        state['keys'].add(event.pubkey)
+        await websocket.send_json(['OK', event.id, True, ''])
+
     async def _handle_event(self, websocket: WebSocket, payload: list[Any]) -> None:
         if len(payload) != 2:
             await websocket.send_json(["NOTICE", "EVENT expects one event object"])
@@ -135,6 +191,9 @@ class RelayService:
 
         raw_event = payload[1]
         event_id = raw_event.get("id") if isinstance(raw_event, dict) else ""
+        if isinstance(raw_event, dict) and raw_event.get('kind') == AUTH_KIND:
+            await websocket.send_json(['OK', event_id, False, 'blocked: AUTH proofs are not published events'])
+            return
 
         try:
             async with self.verification_slot():
@@ -185,22 +244,35 @@ class RelayService:
             await websocket.send_json(["CLOSED", subscription_id, "rate-limited: subscription limit reached"])
             return
         self.connections[websocket].pop(subscription_id, None)
+        if self.protected_kinds:
+            self.read_scopes[websocket].pop(subscription_id, None)
         try:
             filters = normalize_filters(payload[2:])
         except FilterValidationError as exc:
             await websocket.send_json(["CLOSED", subscription_id, f"invalid: {exc}"])
             return
+        scope = None
+        if self.protected_kinds:
+            keys = frozenset(self.authentication[websocket]['keys'])
+            if not keys and any(set(f.get('kinds', ())) & set(self.protected_kinds) for f in filters):
+                await websocket.send_json(['CLOSED', subscription_id, 'auth-required: protected kind requires author authentication'])
+                return
+            scope = ReadScope(self.protected_kinds, keys)
+            self.read_scopes[websocket][subscription_id] = scope
         self.connections[websocket][subscription_id] = filters
 
         try:
-            events = await self.store.query(filters)
+            events = await self.store.query(filters, read_scope=scope) if scope else await self.store.query(filters)
         except StorageError:
             logger.exception("Subscription query failed")
             self.connections[websocket].pop(subscription_id, None)
+            if self.protected_kinds:
+                self.read_scopes[websocket].pop(subscription_id, None)
             await websocket.send_json(["CLOSED", subscription_id, "error: storage query failed"])
             return
         for event in events:
-            if not expired(event, gift_wrap_days=self.gift_wrap_retention_days):
+            if (event.kind != AUTH_KIND and not expired(event, gift_wrap_days=self.gift_wrap_retention_days)
+                    and (scope is None or scope.allows(event))):
                 await websocket.send_json(["EVENT", subscription_id, event.to_dict()])
         await websocket.send_json(["EOSE", subscription_id])
 
@@ -209,8 +281,12 @@ class RelayService:
             await websocket.send_json(["NOTICE", "CLOSE expects a subscription id"])
             return
         self.connections[websocket].pop(payload[1], None)
+        if self.protected_kinds:
+            self.read_scopes[websocket].pop(payload[1], None)
 
     async def broadcast(self, event: StoredEvent) -> None:
+        if event.kind == AUTH_KIND:
+            return
         if expired(event, gift_wrap_days=self.gift_wrap_retention_days):
             return
         if is_replaceable(event.kind):
@@ -223,7 +299,9 @@ class RelayService:
         sends = []
         for websocket, subscriptions in list(self.connections.items()):
             for subscription_id, filters in subscriptions.items():
-                if matches_any_filter(event, filters):
+                scope = self.read_scopes.get(websocket, {}).get(subscription_id)
+                permitted = (not self.protected_kinds or (scope is not None and scope.allows(event)))
+                if permitted and matches_any_filter(event, filters):
                     sends.append(websocket.send_json(["EVENT", subscription_id, event.to_dict()]))
         if sends:
             await asyncio.gather(*sends, return_exceptions=True)
@@ -245,7 +323,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                          verification_concurrency=configured.verification_concurrency,
                          verification_queue_limit=configured.verification_queue_limit,
                          verification_wait_seconds=configured.verification_wait_seconds,
-                         gift_wrap_retention_days=configured.gift_wrap_retention_days)
+                         gift_wrap_retention_days=configured.gift_wrap_retention_days,
+                         protected_kinds=configured.protected_kinds, public_url=configured.public_url)
     if configured.witness_enabled:
         witness_store = getattr(store, 'witness_store', None)
         if witness_store is None:
@@ -328,7 +407,7 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
             return HTMLResponse(
                 render_homepage(
                     version=__version__,
-                    stored_events=statistics.snapshot['total'] if statistics.snapshot else None,
+                    stored_events=statistics.snapshot['total'] if statistics.snapshot and not configured.protected_kinds else None,
                     statistics_updated=updated_label(statistics.snapshot),
                     relay_url=info["relay"]["websocket_url"],
                     verify_signatures=configured.verify_signatures,
@@ -357,7 +436,9 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
 
     @app.get("/statistics", response_class=HTMLResponse)
     async def statistics_page():
-        return render_statistics(statistics.snapshot, configured.statistics_interval_seconds)
+        # Until scoped aggregates exist, do not expose protected-kind counts.
+        return render_statistics(None if configured.protected_kinds else statistics.snapshot,
+                                 configured.statistics_interval_seconds)
 
     @app.get("/health")
     async def health():
@@ -454,7 +535,14 @@ def relay_info(settings: Settings, *, status: dict[str, Any] | None = None,
             "descriptor_event_id": status.get("service_descriptor_event_id"),
             "operator": status.get("operator_npub"),
         },
-        "supported_nips": [1],
+        "supported_nips": [1, 42] if settings.protected_kinds else [1],
+        "spurline_access": {
+            "version": 1,
+            "enforcement": "enforced" if settings.protected_kinds else "off",
+            "challenge_on_connect": bool(settings.protected_kinds),
+            "protected_kinds": [{"kind": kind, "read": "author", "authentication": "nip42"}
+                                for kind in settings.protected_kinds],
+        },
         "contact": "",
         "pubkey": "",
         "limitation": {

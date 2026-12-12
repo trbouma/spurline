@@ -268,10 +268,10 @@ class PostgreSQLEventStore:
             db.execute('INSERT INTO sp_p_refs VALUES (%s,%s)', (author_ids[reference], event_id))
 
     @storage_errors
-    def query(self, filters, retention_now=None):
-        return self._query(filters, retention_now=retention_now)
+    def query(self, filters, retention_now=None, read_scope=None):
+        return self._query(filters, retention_now=retention_now, read_scope=read_scope)
 
-    def _query(self, filters, *, connection=None, retention_now=None):
+    def _query(self, filters, *, connection=None, retention_now=None, read_scope=None):
         validate_filter_bounds(filters)
         limit = filter_limit(filters)
         matches = {}
@@ -283,6 +283,10 @@ class PostgreSQLEventStore:
                 clauses = ["NOT EXISTS (SELECT 1 FROM sp_deletions d WHERE d.event_id=e.id AND d.author_id=e.author_id)",
                            "NOT EXISTS (SELECT 1 FROM sp_replacements r WHERE r.author_id=e.author_id AND r.kind=e.kind AND r.discriminator=e.discriminator AND r.event_id<>e.id)"]
                 params = []
+                if read_scope is not None:
+                    restriction, values = read_scope.postgres()
+                    clauses.append(restriction)
+                    params.extend(values)
                 if retention_now is not None:
                     from .retention import visibility_sql
                     retained, cutoffs = visibility_sql('e.', '%s', retention_now, self.gift_wrap_retention_days)
@@ -405,7 +409,9 @@ class PostgreSQLStorage:
     async def save(self, event):
         return await self._call(self._store.save, event)
 
-    async def query(self, filters):
+    async def query(self, filters, *, read_scope=None):
+        if read_scope is not None:
+            return await self._call(self._store.query, filters, int(time.time()), read_scope)
         return await self._call(self._store.query, filters, int(time.time()))
 
     async def close(self):

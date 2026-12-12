@@ -46,6 +46,7 @@ nav:
       - Operational Receipt Profile v2: observation-receipt-v2.md
       - Finding OpenETR Witness Records: openetr-witness-records.md
   - Operate Spurline:
+      - Protected Kinds Canary: protected-kinds-canary.md
       - Production Readiness Roadmap: production-readiness.md
       - PostgreSQL Operation: postgresql-operation.md
       - PostgreSQL Query Performance: postgresql-query-performance.md

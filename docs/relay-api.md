@@ -35,16 +35,15 @@ Implemented NIP-01 message flow:
 Events are validated, stored, replayed to matching subscriptions, and broadcast
 to live matching subscriptions.
 
-NIP-42 client authentication and approved-key access are currently a
-[design proposal](nip42-access-control.md), not an implemented access restriction.
-The proposal keeps enforcement off by default and gates rollout on Acorn/OakGate
-compatibility, including gift-wrapped records and background payment workers.
+Optional NIP-42 AUTH is implemented for the [protected-kind canary](protected-kinds-canary.md).
+It stays off by default. General approved-key membership and forwarding grants
+remain a [design proposal](nip42-access-control.md).
 
-The proposed [protected-kinds policy](author-restricted-private-kinds.md)
-would require author authentication to retrieve configured private kinds such as
-37375. This restriction and its proposed versioned NIP-11 advertisement are not
-currently implemented. Protected kinds describe access restrictions, not whether
-the stored event content is encrypted.
+The [protected-kinds policy](author-restricted-private-kinds.md) currently permits
+only synthetic kind 39991. When enabled, stored replay and live delivery require
+author authentication for that kind, and relay information advertises the actual
+policy in `spurline_access`. Kind 37375 and other wallet kinds remain unchanged.
+Protected kinds describe access restrictions, not encryption.
 
 ## HTTP
 

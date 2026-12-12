@@ -163,7 +163,7 @@ class EventStore:
             else:
                 self.connection.execute("UPDATE witness_jobs SET broadcast=1 WHERE digest=? AND state='issued'", (digest,))
 
-    def query(self, filters: list[dict[str, Any]], retention_now=None) -> list[StoredEvent]:
+    def query(self, filters: list[dict[str, Any]], retention_now=None, read_scope=None) -> list[StoredEvent]:
         validate_filter_bounds(filters)
         limit = filter_limit(filters)
         matches: dict[str, StoredEvent] = {}
@@ -184,6 +184,10 @@ class EventStore:
                            (newer.created_at = current.created_at AND newer.event_id < current.event_id))
                 )""")
                 parameters: list[Any] = []
+                if read_scope is not None:
+                    restriction, values = read_scope.sqlite()
+                    clauses.append(restriction)
+                    parameters.extend(values)
                 if retention_now is not None:
                     from .retention import visibility_sql
                     retained, cutoffs = visibility_sql('', '?', retention_now, self.gift_wrap_retention_days)
