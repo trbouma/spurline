@@ -12,8 +12,12 @@ organizations responsible for long-lived personal records.
 ## Executive position
 
 **Encrypting a record is not a reason to make its ciphertext available to
-everyone.** A relay can preserve portable, signed records while restricting
-who may retrieve selected encrypted event kinds.
+everyone.** On a public relay, anyone can collect a publicly readable encrypted
+event today and attempt to decrypt it later. Spurline's role as a specialized
+relay is to remove that anonymous collection path for selected kinds without
+making the entire relay private. Public events remain readable; for a protected
+event, knowing its ID is not enough to retrieve it from Spurline. The reader
+must authenticate as its author.
 
 Spurline now implements opt-in, authenticated author-only reads for personal
 record kinds **37375 and 37376**, alongside the synthetic **39991** canary.
