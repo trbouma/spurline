@@ -57,9 +57,11 @@ class Settings:
     verification_wait_seconds: float = 5.0
 
     def __post_init__(self) -> None:
-        from .access import CANARY_KIND, relay_url
-        if self.protected_kinds not in ((), (CANARY_KIND,)):
-            raise ValueError('Only canary kind 39991 may be protected in this release; wallet kinds are unchanged')
+        from .access import PROTECTABLE_KINDS, relay_url
+        if (not isinstance(self.protected_kinds, tuple)
+                or any(type(kind) is not int or kind not in PROTECTABLE_KINDS for kind in self.protected_kinds)
+                or len(set(self.protected_kinds)) != len(self.protected_kinds)):
+            raise ValueError('Only kinds 37375, 37376 and 39991 may be protected; proof kinds are excluded')
         if self.protected_kinds:
             relay_url(self.public_url)
             if not self.verify_signatures:

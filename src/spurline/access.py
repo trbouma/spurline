@@ -1,10 +1,11 @@
-"""Canary-only author-restricted reads. Never accepts policy from client filters."""
+"""Opt-in author-restricted reads. Never accepts policy from client filters."""
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
 from stroma.event_algorithms import select_algorithm
 
 CANARY_KIND = 39991
+PROTECTABLE_KINDS = frozenset({37375, 37376, CANARY_KIND})
 AUTH_KIND = 22242
 
 

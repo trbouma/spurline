@@ -40,9 +40,10 @@ It stays off by default. General approved-key membership and forwarding grants
 remain a [design proposal](nip42-access-control.md).
 
 The [protected-kinds policy](author-restricted-private-kinds.md) currently permits
-only synthetic kind 39991. When enabled, stored replay and live delivery require
-author authentication for that kind, and relay information advertises the actual
-policy in `spurline_access`. Kind 37375 and other wallet kinds remain unchanged.
+explicit opt-in for kinds 39991, 37375 and 37376. When enabled, stored replay and
+live delivery require author authentication for selected kinds, and relay
+information advertises the actual policy in `spurline_access`. Proof kinds
+7375/7380 cannot be configured as protected. The default remains empty.
 Protected kinds describe access restrictions, not encryption.
 
 ## HTTP

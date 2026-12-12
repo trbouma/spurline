@@ -2,17 +2,17 @@
 
 ## Status and purpose
 
-Updated 12 December 2026. **Canary-only implementation; off by default.**
-Kind 39991 is the only permitted protected kind in this release. See the
+Updated 12 December 2026. **Opt-in implementation; off by default.**
+Kinds 39991, 37375 and 37376 may be explicitly protected. See the
 [canary runbook](protected-kinds-canary.md) for configuration and tests. The broader
 policy below remains the design target; it does not imply that existing deployments
 have enabled protection. This specializes the
 [NIP-42 access-control design](nip42-access-control.md), rather than replacing it.
 
-The eventual application is Acorn's encrypted private records in kind **37375**.
-That kind is explicitly disallowed in the current configuration: wallet flows
-remain unchanged. The synthetic kind-39991 canary exercises addressable replacement
-semantics first. Neither number establishes a universal Nostr confidentiality rule.
+The personal-record application covers Acorn's encrypted records in **37375**
+and catalogs/operational state in **37376**. Neither is enabled by default.
+Kind 39991 remains the synthetic canary; proof kinds 7375/7380 are excluded.
+These numbers do not establish a universal Nostr confidentiality rule.
 
 **Encryption protects contents; read authorization limits access to ciphertext.**
 The relay never receives the user's nsec, derives their encryption keys or
@@ -217,7 +217,7 @@ The canary uses `SPURLINE_PROTECTED_KINDS=39991` and `SPURLINE_PUBLIC_URL`.
 Its empty default is off; it has no observe mode or arbitrary-kind configuration.
 The following broader configuration concepts remain future work:
 
-- An explicit set of protected kinds; 37375 is the first canary candidate.
+- An explicit set of protected kinds; 39991 is the synthetic canary.
 - Off, observe and enforce behavior consistent with the broader access design.
 - Explicit public relay URL/aliases for AUTH validation and bounded AUTH attempts.
 - Ordinary principal grants and resource budgets, independently configurable.

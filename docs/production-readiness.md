@@ -19,7 +19,7 @@ payment actions.
 | Signature validation and witnessing | Classical/PQ validation and operator-authorized witness issuance implemented | Capacity by algorithm, key recovery and revocation exercises |
 | Resource protection | Message/filter/subscription bounds, bounded verification admission, database pool limits and statement timeouts exist | Connection/principal/global budgets and slow-client protection proven under abuse |
 | Retention and statistics | Ten-minute ephemeral and configurable kind-1059 retention (thirty-day default); bounded cleanup and saved statistics implemented | Post-cleanup growth baseline, cleanup lag and payment-recovery monitoring |
-| Client access control | [Kind-39991 canary](protected-kinds-canary.md) implements opt-in NIP-42 and author-only reads | General grants, deployment canary and Acorn/OakGate enforcement checks; wallet kinds remain unchanged |
+| Client access control | [Protected kinds](protected-kinds-canary.md) implements opt-in NIP-42 and author-only reads for 39991/37375/37376 | General grants and deployment-specific Acorn/OakGate/worker checks; proof kinds excluded, defaults unchanged |
 | Backup restoration | Required below | Automated backup evidence, isolated restoration and measured recovery objectives; no completed restore drill claimed here |
 
 Continue running **one relay process**. PostgreSQL storage does not provide shared

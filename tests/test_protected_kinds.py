@@ -182,7 +182,8 @@ def test_auth_limits_preserve_existing_identity(tmp_path):
 
 
 def test_configuration_and_disabled_default(tmp_path):
-    with pytest.raises(ValueError,match='39991'): Settings(protected_kinds=(37375,),public_url=URL)
+    with pytest.raises(ValueError,match='proof kinds'): Settings(protected_kinds=(7375,),public_url=URL)
+    with pytest.raises(ValueError,match='proof kinds'): Settings(protected_kinds=(7380,),public_url=URL)
     with pytest.raises(ValueError): Settings(protected_kinds=(39991,))
     with pytest.raises(ValueError): Settings(protected_kinds=(39991,),public_url=URL,verify_signatures=False)
     with pytest.raises(ValueError): Settings(protected_kinds=(39991,),public_url=URL,witness_kinds=(39991,))
@@ -194,17 +195,18 @@ def test_configuration_and_disabled_default(tmp_path):
             assert query(ws,[{'kinds':[39991]}]) == [e]
 
 
-def test_visibility_before_limits_backend_contract(storage_factory):
+@pytest.mark.parametrize('protected_kind', [39991, 37375, 37376])
+def test_visibility_before_limits_backend_contract(storage_factory, protected_kind):
     async def run():
         store = storage_factory()
         a,b = Keys(),Keys()
-        own = StoredEvent.from_dict(signed(a,stamp=10))
-        hidden = StoredEvent.from_dict(signed(b,stamp=20))
+        own = StoredEvent.from_dict(signed(a,protected_kind,stamp=10))
+        hidden = StoredEvent.from_dict(signed(b,protected_kind,stamp=20))
         public = StoredEvent.from_dict(signed(a,1,stamp=5))
         try:
             for e in [own,hidden,public]: await store.save(e)
-            anonymous = ReadScope((39991,))
-            owner = ReadScope((39991,),frozenset([a.public_key_hex()]))
+            anonymous = ReadScope((protected_kind,))
+            owner = ReadScope((protected_kind,),frozenset([a.public_key_hex()]))
             assert await store.query([{'limit':1}],read_scope=anonymous) == [public]
             assert await store.query([{'limit':1}],read_scope=owner) == [own]
             assert await store.query([{'ids':[hidden.id]}],read_scope=owner) == []
@@ -212,3 +214,42 @@ def test_visibility_before_limits_backend_contract(storage_factory):
         finally:
             await store.close()
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('kind', [37375, 37376])
+def test_personal_records_opt_in_and_proofs_unaffected(tmp_path, kind):
+    settings = Settings(database_path=tmp_path/'personal.db', public_url=URL,
+                        protected_kinds=(37375, 37376, 39991))
+    a, b = Keys(), Keys()
+    event = signed(a, kind, stamp=int(time.time())-2)
+    with TestClient(create_app(settings)) as client:
+        info = client.get('/info').json()['spurline_access']
+        assert {row['kind'] for row in info['protected_kinds']} == {37375,37376,39991}
+        with client.websocket_connect('/') as reader, client.websocket_connect('/') as writer:
+            nonce = challenge(reader)
+            challenge(writer)
+            publish(writer, event)
+            for proof_kind in (7375,7380):
+                proof = signed(a, proof_kind)
+                publish(writer, proof)
+                assert query(reader, [{'ids':[proof['id']]}]) == [proof]
+            for f in ({'ids':[event['id']]}, {'authors':[a.public_key_hex()]}, {'#d':['canary']}, {}):
+                assert event['id'] not in {e['id'] for e in query(reader,[f])}
+            reader.send_json(['REQ','denied',{'kinds':[kind]}])
+            assert reader.receive_json()[0] == 'CLOSED'
+            authenticate(reader,b,nonce)
+            assert query(reader,[{'kinds':[kind]}]) == []
+            authenticate(reader,a,nonce)
+            assert query(reader,[{'kinds':[kind]}]) == [event]
+            reader.send_json(['REQ','live',{'kinds':[kind]}])
+            assert reader.receive_json() == ['EVENT','live',event]
+            assert reader.receive_json() == ['EOSE','live']
+            publish(writer,signed(Keys(),kind))
+            updated = signed(a,kind,content='updated')
+            publish(writer,updated)
+            assert reader.receive_json() == ['EVENT','live',updated]
+            reader.send_json(['CLOSE','live'])
+            assert query(reader,[{'kinds':[kind]}]) == [updated]
+            publish(writer,signed(a,5,tags=[['e',updated['id']]]))
+            assert query(reader,[{'kinds':[kind]}]) == []
+    assert Settings().protected_kinds == ()
