@@ -20,15 +20,15 @@ unless explicitly enabled. PQ mode requires signature verification.
 Generic signing and signature verification use Stroma's public `sign_pq_event`
 and `validate_signed_event` APIs. Spurline retains relay admission limits,
 witness key-file handling, receipt schemas, policies and authorization. Stored
-events are not rewritten; both legacy untagged events and signed `alg` tags
-keep their existing wire representation.
+events are not rewritten. Earlier experimental encodings remain archived but
+are not automatically accepted by the revised validator.
 
 The signing profile follows the revised [NIP-PQ draft](https://github.com/trbouma/nips/blob/pqc/PQ.md).
-Without an `alg` tag, exact public-key length selects Schnorr or ML-DSA-44 as
-before. A present tag is authoritative and must be exactly one two-element tag,
-using `schnorr`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, or an SLH-DSA profile below. Unknown, malformed,
-duplicate, or mismatched tags fail without fallback. ML-DSA-65/87 require an
-explicit tag, as do all SLH-DSA profiles. Kind numbers remain 0 through 65535 and never select the algorithm.
+Without an `alg` tag, only a 32-byte Schnorr wire key is valid. Schnorr events
+must not carry `alg`. Every PQ event requires exactly one two-element declaration
+using `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`, or an SLH-DSA profile below.
+Unknown, malformed, duplicate, or mismatched tags fail without fallback.
+Kind numbers remain 0 through 65535 and never select the algorithm.
 Receipt v4 is a separate application schema. The `alg` declaration is covered
 by the signature like every other tag. The draft's illustrative `delegation-signing`
 tag is not interpreted as authority by Spurline.
@@ -47,17 +47,48 @@ The implementation additionally supports the twelve pure FIPS 205 profiles
 `SLH-DSA-SHA2-{128s,128f,192s,192f,256s,256f}` and
 `SLH-DSA-SHAKE-{128s,128f,192s,192f,256s,256f}` through Stroma. This is an
 experimental profile extension, not a claim that the linked NIP has been adopted.
-Every SLH-DSA event needs an explicit case-sensitive `alg` tag, including those
-with 32-byte public keys. Untagged 32-byte keys still mean Schnorr. Signatures
+Every SLH-DSA event needs an explicit case-sensitive `alg` tag. The four 128-bit
+profiles encode `00` plus the 32-byte raw key, giving a 33-byte wire key.
+The 192/256 profiles retain raw 48/64-byte wire keys. Signatures
 cover the raw 32-byte event ID with empty context, using pure SLH-DSA, not
 HashSLH-DSA or legacy SPHINCS+.
+
+### Witness encoding upgrade
+
+New witness key generation defaults to **SLH-DSA-SHA2-128s**: a 33-byte marked
+wire key and a 7,856-byte signature. Pass `--algorithm` to select another profile.
+`SPURLINE_WITNESS_ALGORITHM=auto` follows the loaded key, so this is the default
+for newly provisioned witnesses without silently switching existing ones.
+For an explicit SLH-DSA deployment set
+`SPURLINE_WITNESS_ALGORITHM=SLH-DSA-SHA2-128s`, load a matching key, and obtain
+operator approval of its profile and marked public key. Do not generate a key
+over an existing file or reuse a policy authorizing another algorithm.
+
+New witness receipts use Stroma's current wire encoding automatically. Witness
+key files retain raw cryptographic key material, so an existing SLH-DSA-128 key
+file need not be regenerated. The CLI's public-key output, dashboard, witness
+jobs and policy matching use the marked wire key. Key-file contents are not
+rewritten. An operator policy naming an unmarked SLH-DSA-128 key must be renewed
+with the marked key before issuance resumes. Never modify an already signed
+policy or renewal: prepare and sign a new authorization using the normal flow.
+
+Algorithm selection remains governed by `SPURLINE_WITNESS_ALGORITHM` and the
+loaded key; encoding changes do not grant authority or create a new private key.
+New ML-DSA-44 receipts always carry `alg`, and classical receipts omit it.
+PQ subject `p` tags use profile-qualified author references.
+Untagged ML-DSA-44, tagged Schnorr and unmarked SLH-DSA-128 experimental events
+are rejected under the current NIP. Original stored bytes remain unchanged;
+republication in the new format requires signing a new event with a new ID.
+Historical receipt verification and migration checks against those old formats
+require the matching archived implementation, not normalization of signatures.
 
 The `runtime-pq` Docker build now provisions all twelve parameter sets; rebuild
 on the deployment host after pushing the pinned Stroma commit first. Existing
 images lacking these native symbols continue to handle their existing algorithms
 but cannot accept SLH-DSA. No runtime download or fallback occurs.
 
-Witness signing remains ML-DSA-44 by default. To opt in, generate a **new** key:
+New witness keys default to SLH-DSA-SHA2-128s. To choose the faster-signing
+128f variant instead, generate a **new** key explicitly:
 
 ```sh
 spurline pq-keygen --file /data/witness-slh-key.json \
@@ -89,8 +120,8 @@ Spurline tracks Stroma's `main` branch. The lockfile records the resolved commit
 for reproducible installs, alongside liboqs-python 0.16.0.2. Run
 `poetry update stroma-nostr` to adopt a newer Stroma commit, then test and commit
 the updated lockfile before deployment.
-The public event API requires Stroma commit
-`94d7f4bfd8eda5ca6e9a3b4c2f95b9989d18fd3f` or later. Publish that commit
+This wire-format revision requires Stroma commit
+`8eebd14718248bb93b54c0d271aa63d5cc92ea17` (recorded in the lockfile). Publish that commit
 before deploying this consumer revision; a local-only commit is not fetchable
 from GitHub on the target machine.
 No native dependency is downloaded or compiled at application startup.
@@ -114,14 +145,13 @@ The corresponding profiles for explicit tags are `nostr-ml-dsa-65-event-id-v1`
 (2,592-byte public key, 4,627-byte signature). All sign raw event-ID bytes with
 an empty context. Falcon and other profiles are rejected.
 
-Complete 64-character classical authors and 2,624/3,904/5,184-character PQ authors match
-exactly in both historical queries and live subscriptions. Other accepted lengths
-use prefix matching. A 64-character value is never a prefix of a PQ author.
+Classical author references are bare 64-character keys. PQ references use
+`<profile>~<complete-wire-key>`; the bare ML-DSA-44 reference alias is accepted
+for matching only. PQ matching is exact and profile-qualified, never a classical
+prefix match.
 Ordinary relay deletion semantics still apply; this feature does not implement
 the separate append-only identity-anchor proposal or decide which authors to trust.
-Spurline's existing store also does not implement latest-event selection for
-replaceable/addressable events. This integration does not add that behavior or
-claim complete NIP-01/NIP-PQ conformance. Full keys are preserved in events and
+Storage uses profile-qualified replacement and deletion comparisons. Full keys are preserved in events and
 tags; application-defined delegations remain outside the relay's authority model.
 
 ## Enable PQ witness receipts
@@ -143,7 +173,7 @@ Add these exact lines to the public witness policy, replacing the placeholder
 with the complete public key printed by key generation:
 
 ```text
-Spurline-Receipt-Profile: ml-dsa-44-v4
+Spurline-Receipt-Profile: slh-dsa-sha2-128s-v4
 Spurline-Receipt-Public-Key: FULL_LOWERCASE_HEX_PUBLIC_KEY
 ```
 
@@ -163,6 +193,7 @@ Set the following in addition to record acceptance configuration:
 
 ```bash
 export SPURLINE_WITNESS_ENABLED=true
+export SPURLINE_WITNESS_ALGORITHM=SLH-DSA-SHA2-128s
 export SPURLINE_PQ_WITNESS_KEY_FILE=/absolute/path/to/witness-pq.json
 ```
 

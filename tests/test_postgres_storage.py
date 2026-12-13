@@ -24,14 +24,14 @@ def test_profile_namespaces_filters_and_deletions(storage_factory):
         slh = 'SLH-DSA-SHA2-128s'
         mlkey = 'cd'*1312
         rows = [event(1, kind=30000, tags=[['d', 'x:y']]),
-                event(2, kind=30000, tags=[['alg', slh], ['d', 'x:y']]),
-                event(3, key=mlkey, tags=[['p', mlkey], ['a', f'30000:{mlkey}:x:y']]),
+                event(2, key='00'+key, kind=30000, tags=[['alg', slh], ['d', 'x:y']]),
+                event(3, key=mlkey, tags=[['alg', 'ML-DSA-44'], ['p', mlkey], ['a', f'30000:{mlkey}:x:y']]),
                 event(4, key=mlkey, tags=[['alg', 'ML-DSA-44'], ['p', f'ML-DSA-44~{mlkey}']])]
         try:
             for row in rows:
                 await store.save(row)
             cases = [({'authors': [key]}, [rows[0]]),
-                     ({'authors': [f'{slh}~{key}']}, [rows[1]]),
+                     ({'authors': [f'{slh}~00{key}']}, [rows[1]]),
                      ({'authors': [f'ML-DSA-44~{mlkey}']}, rows[2:][::-1]),
                      ({'#p': [mlkey]}, rows[2:][::-1]),
                      ({'#p': [f'ML-DSA-44~{mlkey}']}, rows[2:][::-1]),
@@ -43,7 +43,7 @@ def test_profile_namespaces_filters_and_deletions(storage_factory):
             # A Schnorr deletion cannot delete the same key's SLH event.
             await store.save(event(5, kind=5, tags=[['e', rows[1].id]]))
             assert await store.query([{'ids': [rows[1].id]}]) == [rows[1]]
-            await store.save(event(6, kind=5, tags=[['alg', slh], ['e', rows[1].id]]))
+            await store.save(event(6, key='00'+key, kind=5, tags=[['alg', slh], ['e', rows[1].id]]))
             assert await store.query([{'ids': [rows[1].id]}]) == []
             future = event(9)
             await store.save(event(7, kind=5, tags=[['e', future.id]]))
@@ -80,7 +80,7 @@ def test_tag_candidate_union_and_intersection_contract(storage_factory):
     async def run():
         store = storage_factory()
         key, mlkey = 'ab'*32, 'cd'*1312
-        slh = 'SLH-DSA-SHA2-128s~' + key
+        slh = 'SLH-DSA-SHA2-128s~00' + key
         rows = [
             event(1, timestamp=20, tags=[['p', key], ['p', 'literal'], ['t', 'x'], ['t', 'x']]),
             event(2, timestamp=20, tags=[['p', slh], ['t', 'x']]),
@@ -166,7 +166,7 @@ def test_tag_reads_do_not_auto_prepare_generic_plans(postgres_url):
 
 def test_concurrent_interning_and_duplicate_publication(postgres_url):
     store = PostgreSQLStorage(postgres_url)
-    raw = event(1, key='ab'*2592, tags=[['alg', 'ML-DSA-87'], ['p', 'SLH-DSA-SHA2-128s~' + 'ab'*32], ['x', 'z'*16000]])
+    raw = event(1, key='ab'*2592, tags=[['alg', 'ML-DSA-87'], ['p', 'SLH-DSA-SHA2-128s~00' + 'ab'*32], ['x', 'z'*16000]])
     try:
         with ThreadPoolExecutor(max_workers=8) as executor:
             results = list(executor.map(store.witness_store.save, [raw]*16))
@@ -308,7 +308,7 @@ def test_sqlite_namespace_upgrade_preserves_signed_data(tmp_path):
     path = tmp_path / 'old.sqlite3'
     store = EventStore(path)
     slh = 'SLH-DSA-SHA2-128s'
-    subject = event(1, tags=[['alg', slh], ['p', 'cd'*1312]])
+    subject = event(1, key='00'+'ab'*32, tags=[['alg', slh], ['p', 'cd'*1312]])
     deletion = event(2, kind=5, tags=[['e', subject.id]])
     store.save(subject)
     store.save(deletion)

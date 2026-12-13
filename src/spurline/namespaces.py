@@ -17,7 +17,8 @@ def parse_author_reference(value):
             select_algorithm(key, [['alg', profile]])
         else:
             key = value
-            profile = select_algorithm(key, [])
+            # Input reference alias only; this does not admit untagged events.
+            profile = select_algorithm(key, [['alg', 'ML-DSA-44']] if len(key) == 2624 else [])
         return profile, key
     except ValueError:
         return None

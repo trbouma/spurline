@@ -20,7 +20,7 @@ from test_pq import backend, key, pq_event
 def test_pq_event_receipt_and_pending_job_migration(tmp_path, postgres_url, backend, key):
     keyfile = tmp_path / 'witness.json'
     keyfile.write_text(json.dumps({'profile': PQ_PROFILES[key.algorithm],
-                                  'public_key': key.public_key, 'secret_key': key.secret_key.hex()}))
+                                  'public_key': key.raw_public_key, 'secret_key': key.secret_key.hex()}))
     keyfile.chmod(0o600)
     settings = replace(settings_for(tmp_path), witness_enabled=True, witness_clock_mode='system',
                        witness_algorithm=key.algorithm, pq_enabled=True, pq_liboqs_path=Path('/unused'),

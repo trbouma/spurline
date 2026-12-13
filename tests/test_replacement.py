@@ -94,12 +94,12 @@ def test_regular_events_are_not_replaced(tmp_path, kind):
         store.close()
 
 
-def test_signature_profiles_separate_slots_and_ml_aliases_share_slot(tmp_path):
+def test_signature_profiles_separate_slots_and_ml_updates_share_slot(tmp_path):
     store = EventStore(tmp_path / "relay.db")
     try:
         classical = event(1, 1, kind=0)
-        slh = event(2, 2, kind=0, tags=[["alg", "SLH-DSA-SHA2-128s"]])
-        ml = event(3, 3, kind=0, pubkey="a" * 2624)
+        slh = event(2, 2, kind=0, pubkey='00' + classical.pubkey, tags=[["alg", "SLH-DSA-SHA2-128s"]])
+        ml = event(3, 3, kind=0, pubkey="a" * 2624, tags=[["alg", "ML-DSA-44"]])
         tagged_ml = replace(ml, id=f"{4:064x}", created_at=4, tags=[["alg", "ML-DSA-44"]])
         for item in (classical, slh, ml, tagged_ml):
             store.save(item)

@@ -123,7 +123,9 @@ equal the receipt event's Schnorr public key. The subject profile describes the
 subject's actual algorithm independently. The signed-event digest still binds
 the exact verified subject ID and signature.
 
-Tags are the ordered `e`, `p`, `k`, and `t` tags followed by `['alg', 'schnorr']`;
+Tags are the ordered `e`, `p`, `k`, and `t` tags, with a profile-qualified PQ
+subject reference in `p`. Classical receipt signers omit `alg` under the revised
+NIP-PQ rules (older experimental tagged Schnorr receipts are not current-profile events);
 the `t` marker is `spurline-observation-receipt-v5`. Bounded clock mode requires
 numeric uncertainty, while operational and system modes require null uncertainty,
 as in version 4. Kind 1418 receipts cannot themselves be witnessed.

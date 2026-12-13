@@ -29,6 +29,11 @@ def test_environment_selection(monkeypatch):
     assert settings.witness_kinds == (1, 1415, 1417)
 
 
+def test_default_witness_key_algorithm():
+    args = build_parser().parse_args(['pq-keygen', '--file', 'key.json', '--liboqs-path', '/unused'])
+    assert args.algorithm == 'SLH-DSA-SHA2-128s'
+
+
 @pytest.mark.parametrize('action', ['request', 'renew'])
 def test_cli_kind_defaults_and_override(monkeypatch, action):
     settings = Settings(witness_kinds=(1, 1417))

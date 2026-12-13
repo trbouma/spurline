@@ -46,11 +46,16 @@ per instance; multi-process live subscription delivery is not supported.
 These settings are passed through Docker Compose and take effect after restart:
 
 ```dotenv
-SPURLINE_WITNESS_ALGORITHM=ML-DSA-44
+SPURLINE_WITNESS_ALGORITHM=SLH-DSA-SHA2-128s
 SPURLINE_WITNESS_KINDS=1415,1416
 ```
 
 `SPURLINE_WITNESS_ALGORITHM` accepts:
+
+New `pq-keygen` keys default to SLH-DSA-SHA2-128s. The runtime `auto` setting
+continues to follow the loaded key so existing deployments do not silently
+change algorithms. Switching an existing witness requires a matching key and
+operator-approved policy; configuration alone is not authorization.
 
 | Value | Signing key |
 | --- | --- |

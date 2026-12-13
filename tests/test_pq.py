@@ -20,7 +20,7 @@ from spurline.events import EventValidationError, canonical_event_payload, valid
 from spurline.filters import matches_filter
 from spurline.main import create_app
 from spurline.pq import (PQ_PROFILE, PQ_PROFILES, POLICY_PROFILE, POLICY_KEY, generate_witness_key,
-                        load_backend, load_witness_key, sign_event)
+                        load_backend, load_witness_key, sign_event, policy_allows_key)
 from spurline.receipts import signed_event_digest, verify_receipt, verify_pq_policy_binding
 from spurline.store import EventStore
 from spurline.witness import WitnessAuthorization
@@ -104,7 +104,7 @@ def test_classical_witness_of_pq_subject(tmp_path, backend, key, mode, storage_f
         assert body['subject_profile'] == PQ_PROFILES[key.algorithm]
         assert body['witness_service_pubkey'] == receipt['pubkey']
         assert body['clock_mode'] == mode
-        assert ['alg', 'schnorr'] in receipt['tags']
+        assert not any(tag[0] == 'alg' for tag in receipt['tags'])
         assert worker.status(digest)['state'] == 'issued'
         for field, wrong in [('subject_profile', 'nostr-schnorr-secp256k1-v1'),
                              ('receipt_profile', PQ_PROFILES[key.algorithm]),
@@ -132,7 +132,7 @@ def test_remote_runner_against_local_app(tmp_path, backend, monkeypatch, subject
     import test_remote_pq as remote
 
     path = tmp_path / 'remote-witness.json'
-    generate_witness_key(path, backend)
+    generate_witness_key(path, backend, algorithm='ML-DSA-44')
     witness_key = load_witness_key(path, backend)
     settings = replace(settings_for(tmp_path), witness_enabled=True, witness_clock_mode='system',
                        pq_enabled=True, pq_liboqs_path=Path('/test'), pq_witness_key_file=path)
@@ -217,6 +217,8 @@ def test_key_file_protection(tmp_path, backend):
     path = tmp_path / 'key.json'
     public = generate_witness_key(path, backend)
     assert 'secret_key' not in public
+    assert public['profile'] == PQ_PROFILES['SLH-DSA-SHA2-128s']
+    assert len(public['public_key']) == 66 and public['public_key'].startswith('00')
     with pytest.raises(FileExistsError):
         generate_witness_key(path, backend)
     path.chmod(0o644)
@@ -224,10 +226,29 @@ def test_key_file_protection(tmp_path, backend):
         load_witness_key(path, backend)
     path.chmod(0o600)
     data = json.loads(path.read_text())
-    data['public_key'] = 'ff' * 1312
+    data['public_key'] = 'ff' * 32
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='do not match'):
         load_witness_key(path, backend)
+
+
+@pytest.mark.parametrize('algorithm', ['SLH-DSA-SHA2-128s', 'SLH-DSA-SHA2-128f',
+                                     'SLH-DSA-SHAKE-128s', 'SLH-DSA-SHAKE-128f'])
+def test_witness_wire_key_and_policy_upgrade(tmp_path, backend, algorithm):
+    path = tmp_path / 'witness.json'
+    output = generate_witness_key(path, backend, algorithm=algorithm)
+    original = path.read_bytes()
+    key = load_witness_key(path, backend)
+    assert len(key.raw_public_key) == 64
+    assert output['public_key'] == key.public_key == '00' + key.raw_public_key
+    policy = f'Spurline-Receipt-Profile: {algorithm.lower()}-v4\n'
+    assert not policy_allows_key(policy + POLICY_KEY + key.raw_public_key, key.public_key, algorithm)
+    assert policy_allows_key(policy + POLICY_KEY + key.public_key, key.public_key, algorithm)
+    event = pq_event(key, backend)
+    assert event['pubkey'] == key.public_key
+    assert event['tags'][-1] == ['alg', algorithm]
+    assert validate_event(event, pq_backend=backend).id == event['id']
+    assert path.read_bytes() == original
 
 
 def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
@@ -254,7 +275,7 @@ def test_pq_roundtrip_and_author_matching(tmp_path, monkeypatch, key, backend):
 
 
 @pytest.mark.parametrize('mode', ['bounded', 'operational', 'system'])
-@pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
+@pytest.mark.parametrize('algorithm', ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87', 'SLH-DSA-SHA2-128s', 'SLH-DSA-SHA2-128f', 'SLH-DSA-SHAKE-256f'])
 def test_pq_witness_receipts(tmp_path, backend, mode, algorithm, monkeypatch, storage_factory, subject_kind=1415):
     path = tmp_path / 'witness.json'
     generate_witness_key(path, backend, algorithm=algorithm)
@@ -347,7 +368,10 @@ def test_public_nip_vector(backend):
     fixture = json.loads((Path(__file__).parent / 'fixtures/nip-pq-event.json').read_text())
     event = fixture['event']
     assert canonical_event_payload(event) == fixture['canonical_serialization']
-    assert validate_event(event, pq_backend=backend).id == event['id']
+    # Preserve the published experimental vector, but do not admit its now
+    # forbidden untagged ML-DSA wire encoding as a current NIP-PQ event.
+    with pytest.raises(EventValidationError):
+        validate_event(event, pq_backend=backend)
 
 
 def test_classical_startup_does_not_load_pq(tmp_path, monkeypatch):

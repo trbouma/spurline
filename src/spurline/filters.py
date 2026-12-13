@@ -6,7 +6,7 @@ from .events import StoredEvent
 from stroma.event_algorithms import ALGORITHMS, select_algorithm
 from .namespaces import parse_author_reference, author_prefix, normalized_tag
 
-AUTHOR_LENGTHS = tuple(profile.public_bytes * 2 for profile in ALGORITHMS.values())
+AUTHOR_LENGTHS = tuple(profile.wire_public_bytes * 2 for profile in ALGORITHMS.values())
 
 
 def exact_key_length(key, value):

@@ -200,7 +200,7 @@ def test_cleanup_with_concurrent_publication(storage_factory):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('key,tags', [('cd'*1312, []), ('ab'*32, [['alg', 'SLH-DSA-SHA2-128s']])])
+@pytest.mark.parametrize('key,tags', [('cd'*1312, [['alg', 'ML-DSA-44']]), ('00'+'ab'*32, [['alg', 'SLH-DSA-SHA2-128s']])])
 def test_pq_authors_follow_same_retention(storage_factory, key, tags):
     async def run():
         store = storage_factory()

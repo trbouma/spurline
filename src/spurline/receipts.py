@@ -13,6 +13,7 @@ from .events import validate_event
 from .pq import CLASSICAL_PROFILE, event_profile, policy_allows_key
 from stroma.event_algorithms import select_algorithm
 from .config import is_witness_kind
+from .namespaces import author_reference, normalized_tag
 
 WITNESS_KIND = 1418  # Experimental local allocation, not a registered NIP.
 RECEIPT_SCHEMA = "org.spurline.observation-receipt"
@@ -35,11 +36,10 @@ def signed_event_digest(subject, *, pq_backend=None):
 def receipt_tags(subject, version=1, algorithm='ML-DSA-44'):
     if type(version) is not int or version not in (1, 2, 3, 4, 5):
         raise CommissioningError("unsupported receipt version")
-    tags = [["e", subject["id"]], ["p", subject["pubkey"]],
+    author = author_reference(select_algorithm(subject['pubkey'], subject['tags']), subject['pubkey'])
+    tags = [["e", subject["id"]], ["p", author],
             ["k", str(subject["kind"])], ["t", f"spurline-observation-receipt-v{version}"]]
-    if version == 4 and algorithm != 'ML-DSA-44':
-        tags.append(['alg', algorithm])
-    if version == 5:
+    if version == 4:
         tags.append(['alg', algorithm])
     return tags
 
@@ -114,11 +114,12 @@ def verify_receipt(receipt, subject, *, pq_backend=None):
             raise CommissioningError("invalid receipt evidence reference")
     algorithm = select_algorithm(receipt['pubkey'], receipt['tags'])
     expected_tags = receipt_tags(subject, version, algorithm)
-    # v4 permits either legacy untagged or explicit ML-DSA-44 receipts.
-    if version == 4 and algorithm == 'ML-DSA-44' and ['alg', algorithm] in receipt['tags']:
-        expected_tags.append(['alg', algorithm])
+    # Compare the permitted bare ML-DSA-44 reference alias without changing
+    # signed bytes. New receipts always emit qualified PQ references.
+    comparable_tags = [[tag[0], normalized_tag('p', tag[1]), *tag[2:]]
+                       if len(tag) >= 2 and tag[0] == 'p' else tag for tag in receipt['tags']]
     if (body["event_id"] != subject["id"] or body["signed_event_digest"] != digest
-            or receipt["tags"] != expected_tags):
+            or comparable_tags != expected_tags):
         raise CommissioningError("receipt does not bind this exact signed subject")
     return body
 

@@ -16,6 +16,7 @@ from .main import create_app
 from .commissioning import CommissioningError
 from .service import ServiceCommissioning
 from .witness import WitnessAuthorization
+from .pq import DEFAULT_WITNESS_ALGORITHM
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     pq_key.add_argument("--file", type=Path, required=True)
     pq_key.add_argument("--liboqs-path", type=Path, required=True)
     from .pq import PQ_PROFILES
-    pq_key.add_argument("--algorithm", choices=list(PQ_PROFILES), default='ML-DSA-44')
+    pq_key.add_argument("--algorithm", choices=list(PQ_PROFILES), default=DEFAULT_WITNESS_ALGORITHM)
     operator = commands.add_parser("operator", help="Offline signing with an external operator key.")
     signing = operator.add_subparsers(dest="operator_action", required=True)
     for name in ("sign-commissioning", "sign-witness"):

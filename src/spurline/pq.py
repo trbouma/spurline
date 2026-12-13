@@ -7,9 +7,10 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from stroma.event_algorithms import ALGORITHMS, select_algorithm
-from stroma import sign_pq_event
+from stroma import sign_pq_event, encode_event_public_key
 
 PQ_PROFILE = "nostr-ml-dsa-44-event-id-v1"
+DEFAULT_WITNESS_ALGORITHM = 'SLH-DSA-SHA2-128s'
 CLASSICAL_PROFILE = "nostr-schnorr-secp256k1-v1"
 PQ_PUBLIC_HEX = 2624
 PQ_SIGNATURE_HEX = 4840
@@ -42,9 +43,13 @@ def _hex(value, length):
 
 @dataclass(frozen=True)
 class WitnessKey:
-    public_key: str
+    raw_public_key: str
     secret_key: bytes = field(repr=False)
     algorithm: str = 'ML-DSA-44'
+
+    @property
+    def public_key(self):
+        return encode_event_public_key(self.raw_public_key, self.algorithm)
 
 
 def load_witness_key(path, backend):
@@ -67,12 +72,12 @@ def load_witness_key(path, backend):
     backend = backend_for(backend, key.algorithm)
     challenge = b"spurline.witness-key-check.v1"
     signature = backend.sign(challenge, key.secret_key, context=b"")
-    if not backend.verify(challenge, signature, bytes.fromhex(key.public_key), context=b""):
+    if not backend.verify(challenge, signature, bytes.fromhex(key.raw_public_key), context=b""):
         raise ValueError("PQ witness public and private keys do not match")
     return key
 
 
-def generate_witness_key(path, backend, *, algorithm='ML-DSA-44'):
+def generate_witness_key(path, backend, *, algorithm=DEFAULT_WITNESS_ALGORITHM):
     if algorithm not in PQ_PROFILES:
         raise ValueError('unsupported witness signing algorithm')
     backend = backend_for(backend, algorithm)
@@ -84,7 +89,7 @@ def generate_witness_key(path, backend, *, algorithm='ML-DSA-44'):
         json.dump(data, stream)
         stream.flush()
         os.fsync(stream.fileno())
-    return {"profile": data['profile'], "public_key": data["public_key"]}
+    return {"profile": data['profile'], "public_key": encode_event_public_key(data["public_key"], algorithm)}
 
 
 def policy_allows_key(policy, public_key, algorithm='ML-DSA-44'):
@@ -97,7 +102,7 @@ def policy_allows_key(policy, public_key, algorithm='ML-DSA-44'):
 
 def sign_event(event, key, backend):
     from .events import validate_event
-    data = sign_pq_event(event, public_key=key.public_key, secret_key=key.secret_key,
+    data = sign_pq_event(event, public_key=key.raw_public_key, secret_key=key.secret_key,
                          backend=backend_for(backend, key.algorithm))
     validate_event(data, pq_backend=backend)
     return data
