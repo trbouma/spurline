@@ -5,6 +5,12 @@ frequent event kinds, grouping remaining kinds as **Other**. The accompanying
 table lists every stored kind, its count and percentage. The home-page total and
 chart use the same saved summary, with a UTC collection timestamp.
 
+The [witness page](relay-api.md) at `/witness` uses that summary for each
+subject kind in `SPURLINE_WITNESS_KINDS` (default `1415,1416`) and receipt
+kind 1418. A count is pending until the first summary, then zero if no events
+of that kind were stored. These totals describe storage, not witness coverage
+or the number of receipts issued by this particular relay.
+
 These are retained records, including replacement history, deletion-hidden events
 and witness receipts. They are not current traffic, unique users, visible query
 results or witness-job counts. Counts are exact for the collection snapshot, not

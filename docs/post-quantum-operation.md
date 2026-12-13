@@ -1,6 +1,6 @@
 ---
 title: Post Quantum Records and Receipts
-description: Enable experimental ML-DSA-44 records and operator-authorized PQ witness receipts.
+description: Enable experimental ML-DSA and SLH-DSA records and operator-authorized PQ witness receipts.
 ---
 
 # Post Quantum Records and Receipts
@@ -10,7 +10,8 @@ the remaining encryption/authentication migration, see the
 [quantum-threat defense-in-depth policy brief](policy-briefs/quantum-threat-defense-in-depth.md).
 
 For a plain-language account of the deployed test, the three key roles, and
-the authorization process, see the [December 2026 remote PQ witness milestone](pq-witness-milestone.md).
+the authorization process, see the [December 2026 remote PQ witness milestones](pq-witness-milestone.md),
+including the December 13 switch to SLH-DSA-SHA2-128s with until-revoked authorization.
 
 Spurline can optionally accept ML-DSA-44/65/87 and SLH-DSA signed records and issue PQ
 observation receipts. Both use the Stroma backend and wire convention already

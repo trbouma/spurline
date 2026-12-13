@@ -1,9 +1,95 @@
 ---
 title: Remote PQ Witness Milestone
-description: A successful deployed ML-DSA-44 record and receipt round trip with until-revoked authorization.
+description: Deployed ML-DSA and SLH-DSA witness milestones with until-revoked operator authorization.
 ---
 
 # Remote PQ Witness Milestone
+
+## December 13: SLH-DSA witness deployment
+
+On December 13, 2026, the operator reported a successful remote test after
+switching the deployed witness to **SLH-DSA-SHA2-128s** and renewing its
+**until-revoked** authorization with corrected policy text. The result was
+**1 passed in 3.51s** against `https://spurline.safebox.dev`.
+
+This records operator-supplied deployment evidence, not an independently rerun
+test. In plain language, the relay accepted a hash-based PQ-signed record,
+returned it unchanged, and automatically issued a verifiable observation receipt.
+
+| Item | Recorded result |
+| --- | --- |
+| Test | `tests/test_remote_pq.py::test_remote_pq_round_trip` |
+| Subject algorithm | SLH-DSA-SHA2-128s |
+| Configured witness algorithm | SLH-DSA-SHA2-128s |
+| Authorization | Until revoked, covering kinds 1415 and 1416 |
+| Preflight | Advertised PQ configuration and signed policy authorization passed |
+| Subject handling | Kind 1415 accepted, retrieved unchanged, and signature verified |
+| Receipt | Kind 1418 PQ receipt signature, signed-event digest, and policy binding verified |
+| Witness status | `issued` |
+| Outcome | `1 passed in 3.51s` |
+
+Published subject event:
+
+```text
+a1ef63f528404e40a7745b27b4f22092340fd3027116dac1da28dbaf629bf936
+```
+
+Verified receipt event:
+
+```text
+ce2edba58ebada63fc5949a9e11611b682d978a80ff0924521884c87f8f8bc69
+```
+
+The approved SLH-DSA witness wire public key is:
+
+```text
+00e642c892de8e2bce63b6cb645c111c4426674f058d1f2af0d94630d3cf56db2d
+```
+
+This is a 33-byte wire value: the `00` marker followed by the 32-byte
+cryptographic public key. Stroma handles this encoding and verification; the
+signed event retains its complete wire key and explicit algorithm tag.
+
+### Policy correction and renewal
+
+The initial SLH policy had the correct machine-readable profile but retained
+the phrase "signed with ML-DSA-44". The operator created a corrected policy at
+`/data/witness-policy-slh-128s-v2.txt`, replacing that phrase with
+"signed with SLH-DSA-SHA2-128s", then requested and signed a fresh renewal.
+Previously signed policy bytes and historical evidence were not rewritten.
+
+The renewal process was:
+
+1. Prepare the corrected policy naming the SLH profile and marked public key.
+2. Generate a fresh request with `service witness renew --policy /data/witness-policy-slh-128s-v2.txt --until-revoked --kind 1415 --kind 1416`.
+3. Export the request, commissioning evidence, full witness history, and exact policy to the trusted operator workstation, outside the Git checkout.
+4. Use `operator sign-witness` with the confirmed **service** public key and the **operator** private key at its hidden prompt.
+5. Return the signed renewal and import it with `service witness authorize`.
+6. Recreate the relay with the matching local signing settings and run the remote test below.
+
+The signed grant sets the permitted scope; local settings select the active
+signer within that scope. The deployed settings were:
+
+```dotenv
+SPURLINE_BUILD_TARGET=runtime-pq
+SPURLINE_PQ_ENABLED=true
+SPURLINE_WITNESS_ENABLED=true
+SPURLINE_WITNESS_ALGORITHM=SLH-DSA-SHA2-128s
+SPURLINE_PQ_WITNESS_KEY_FILE=/data/witness-slh-128s.json
+```
+
+Until-revoked removes automatic grant expiry, not the 24-hour request signing
+and import window. Suspension and revocation still apply. Changing policy bytes
+or a key outside the approved scope requires renewed operator approval.
+
+The remote test checks kind 1415, not a separate kind-1416 round trip. Its
+printed algorithm identifies the **subject**; the receipt signer is verified
+against the policy, independently of the subject algorithm. The signed-event
+digest binds the receipt to the observed event including its signature, rather
+than only to the event ID. The elapsed time is a smoke-test result, not a load
+benchmark or a claim of general production readiness.
+
+## December 7: ML-DSA and until-revoked authorization
 
 On December 7, 2026, the operator reported a successful remote post-quantum
 witness test against `https://spurline.safebox.dev` after importing an
@@ -58,7 +144,7 @@ The elapsed time is one smoke-test result, not a throughput or latency benchmark
 | --- | --- | --- |
 | Operator key | Approves the witness policy and authorization | Trusted operator workstation; entered at a hidden signing prompt |
 | Service key | Identifies the relay and signs its authorization requests | Relay service configuration |
-| PQ witness key | Signs observation receipts using ML-DSA | Private persistent key file on the relay |
+| PQ witness key | Signs observation receipts using the selected, authorized PQ algorithm | Private persistent key file on the relay |
 
 The operator approves a policy containing the PQ public key. The signed grant
 binds the exact policy digest to the commissioned service and permitted record
@@ -87,6 +173,11 @@ Until-revoked grants use authorization schema version 3 with
 observation receipt schema version 4. Existing timed grants remain unchanged.
 
 ## Repeat the authorization process
+
+The commands below retain the original ML-DSA policy filename for historical
+context. For the SLH deployment, substitute the corrected
+`witness-policy-slh-128s-v2.txt` policy in both relay and signing commands. Keep
+all exported JSON and policy copies in a dedicated directory outside Git.
 
 Upgrade both relay and operator CLI before using `--until-revoked`. Retain the
 existing service and PQ keys, commissioning evidence, and approved policy.
@@ -155,6 +246,7 @@ docker run --rm \
   --tmpfs /tmp:rw,size=256m,mode=1777 \
   --mount "type=bind,src=$(pwd)/tests,dst=/tests,readonly" \
   -e SPURLINE_TEST_REMOTE_URL=https://spurline.safebox.dev \
+  -e SPURLINE_TEST_REMOTE_ALGORITHM=SLH-DSA-SHA2-128s \
   -e SPURLINE_TEST_LIBOQS_PATH=/opt/liboqs/lib/liboqs.so \
   --entrypoint /bin/sh \
   spurline:local -c '
@@ -165,6 +257,10 @@ docker run --rm \
   '
 ```
 
+This command selects an SLH-DSA subject; the deployed witness settings and
+approved policy select the receipt algorithm. Use `ML-DSA-44` instead to test an
+ML-DSA subject without changing the witness signer.
+
 Expect configuration and policy checks to pass, followed by record retrieval,
 receipt verification, and `1 passed`. Each successful run publishes a fresh
 public test record. The duration and event IDs will differ. This convenience
@@ -174,8 +270,9 @@ between runs. Local-checkout testing is also documented in
 
 ## What this does not prove
 
-The milestone demonstrates an experimental ML-DSA-44 record-and-receipt flow,
-not general production readiness or results for ML-DSA-65/87. It does not certify
+These milestones demonstrate experimental ML-DSA-44 and SLH-DSA-SHA2-128s
+record-and-receipt flows, not general production readiness or results for every
+supported algorithm. They do not certify
 record contents, legal validity, or permanent availability, and does not encrypt
 records. The system-clock policy does not establish bounded UTC accuracy.
 

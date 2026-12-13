@@ -13,6 +13,7 @@ from stroma import Keys
 from .events import validate_event
 from .storage import StorageError
 from .pq import PQ_PROFILES
+from .receipts import WITNESS_KIND
 from .statistics import disclosure_notice
 
 
@@ -181,6 +182,7 @@ def render_homepage(
     stored_events: int | None = None,
     protected_total: int | None = None,
     statistics_updated: str = 'Awaiting first summary',
+    kind_counts: dict[int, int] | None = None,
 ) -> str:
     """Render a browser-facing relay overview with escaped configuration."""
 
@@ -508,7 +510,18 @@ def render_homepage(
 
     if witness_page:
         receipt = info['automatic_witness']
+        def count_row(label, kind):
+            count = f'{kind_counts.get(kind, 0):,}' if kind_counts is not None else 'Pending'
+            return f'<div class="row"><dt>{label} (kind {int(kind)})</dt><dd>{count}</dd></div>'
+
+        subjects = ''.join(count_row('Subject', kind) for kind in witness_kinds or ())
         return header + f"""<h1>Witness details</h1>{witness}
+        <section class="panel"><h2>Stored events by kind</h2><dl>
+        {subjects}
+        {count_row('Witness receipts', WITNESS_KIND)}
+        <div class="row"><dt>Statistics updated</dt><dd>{escape(statistics_updated)}</dd></div>
+        </dl><p class="operator-note">Counts include all stored events of these kinds,
+        not just records witnessed or receipts issued by this relay.</p></section>
         <section class="panel"><h2>Observation receipts</h2><dl>
         <div class="row"><dt>Clock mode</dt><dd>{escape(receipt['clock_mode'])}</dd></div>
         <div class="row"><dt>Publication</dt><dd>{escape(receipt['publication'])}</dd></div>

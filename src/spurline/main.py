@@ -422,6 +422,8 @@ def create_app(settings: Settings | None = None, *, store: EventStorage | None =
                 stored_events=snapshot['total'] if snapshot else None,
                 protected_total=snapshot.get('protected_total') if snapshot else None,
                 statistics_updated=updated_label(snapshot),
+                kind_counts={row['kind']: row['count'] for row in snapshot['kinds']}
+                            if witness_page and snapshot else None,
                 relay_url=info["relay"]["websocket_url"],
                 verify_signatures=configured.verify_signatures,
                 supported_nips=info["supported_nips"],

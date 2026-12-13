@@ -153,7 +153,29 @@ def test_pages_read_same_summary_without_scanning(tmp_path, monkeypatch):
         assert '2,098,831' in page.text
         assert '100.00%' in page.text
         assert 'Summary is overdue' in page.text
+        witness = client.get('/witness').text
+        for kind in (1415, 1416):
+            assert f'Subject (kind {kind})</dt><dd>0' in witness
+        assert 'Witness receipts (kind 1418)</dt><dd>0' in witness
         assert client.get('/health').status_code == 200
+
+
+def test_witness_counts_use_configured_kinds_and_saved_summary(tmp_path, monkeypatch):
+    app = create_app(replace(settings_for(tmp_path), witness_kinds=(1, 1417)))
+    async def idle():
+        pass
+    monkeypatch.setattr(app.state.statistics, 'run', idle)
+    with TestClient(app) as client:
+        page = client.get('/witness').text
+        assert 'Awaiting first summary' in page
+        assert 'Subject (kind 1417)</dt><dd>Pending' in page
+        app.state.statistics.snapshot = make_snapshot(1700000000, [(1, 1234), (1415, 9), (1418, 42)])
+        page = client.get('/witness').text
+        assert 'Subject (kind 1)</dt><dd>1,234' in page
+        assert 'Subject (kind 1417)</dt><dd>0' in page
+        assert 'Subject (kind 1415)' not in page
+        assert 'Witness receipts (kind 1418)</dt><dd>42' in page
+        assert '2023-11-14 22:13:20 UTC' in page
 
 
 def test_chart_other_and_empty_states():
