@@ -127,3 +127,20 @@ CPU usage and `pg_stat_user_tables` counter deltas over similar traffic windows.
 Do not reset counters merely to compare them. Check normal payments only after
 reconciling any uncertain previous attempts. Keep signature, replacement and
 deletion validation enabled; query efficiency must not weaken those rules.
+
+## Repeated wallet records
+
+For a single exact author and one addressable kind, PostgreSQL can spend most
+of a tag lookup examining obsolete events. For a resolved `#d` value the
+query now checks for a 32nd indexed match. At that threshold it also restricts
+candidates to the author's current replacement IDs for the kind. This is a
+query planning heuristic. It changes neither the schema nor the retention
+policy. The independent tag check still includes secondary `d` tags, and the
+usual protected-read scope, deletions, time filters and ordering apply.
+
+On a disposable PostgreSQL instance with 10,000 versions across three
+coordinates for one author and 5,000 distinct records for another, the median
+of 15 protected lock reads fell from 8.94 ms to 0.68 ms. A distinct tag went
+from 0.37 ms to 0.52 ms. The extra bounded probe has a cost on rare tags.
+These measurements cover the database lookup only. They cannot establish
+the source of latency in a deployed wallet or predict network response time.

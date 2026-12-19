@@ -302,6 +302,7 @@ class PostgreSQLEventStore:
                             conditions.append("encode(e.id,'hex') LIKE %s")
                             params.append(value + '%')
                     clauses.append('(' + (' OR '.join(conditions) or 'false') + ')')
+                address_author = None
                 if 'authors' in item:
                     conditions = []
                     for value in item['authors']:
@@ -309,6 +310,9 @@ class PostgreSQLEventStore:
                         if reference:
                             author_id = self._author(db, *reference)
                             if author_id is not None:
+                                if (len(item['authors']) == len(item.get('kinds', ())) == 1
+                                        and 30000 <= item['kinds'][0] < 40000):
+                                    address_author = author_id
                                 conditions.append('e.author_id=%s')
                                 params.append(author_id)
                         elif author_prefix(value):
@@ -338,6 +342,17 @@ class PostgreSQLEventStore:
                             found = self._value(db, normalized_tag(name, value))
                             if found is not None:
                                 literal_ids.append(found)
+                    if (address_author is not None and name == 'd' and name_id is not None
+                            and len(literal_ids) == 1 and db.execute(
+                                'SELECT 1 FROM sp_tags WHERE name_id=%s AND value_id=%s '
+                                'LIMIT 1 OFFSET 31', (name_id, literal_ids[0])
+                            ).fetchone()):
+                        # Frequently rewritten tags can have thousands of obsolete
+                        # versions. Restrict candidates to this author's winners.
+                        # Still match every d tag, including secondary tags, below.
+                        clauses.append('e.id IN (SELECT event_id FROM sp_replacements '
+                                       'WHERE author_id=%s AND kind=%s)')
+                        params.extend([address_author, item['kinds'][0]])
                     # A single candidate relation can become a semi-join. OR of
                     # subqueries instead encourages scanning ordered events and
                     # filtering each row, even for rare or absent recipients.

@@ -18,7 +18,10 @@ def test_configured_postgres_publication_and_restart(postgres_url, tmp_path):
     host = parts.pop('host', 'localhost')
     port = parts.pop('port', '5432')
     database = parts.pop('dbname', 'postgres')
-    url = f'postgresql://{host}:{port}/{database}?' + urlencode(parts, quote_via=quote)
+    # Query parameters preserve Unix socket directories and IPv6 hosts.
+    url = 'postgresql:///' + quote(database, safe='') + '?' + urlencode(
+        dict(parts, host=host, port=port), quote_via=quote
+    )
     settings = Settings(database_path=tmp_path / 'admin.sqlite3', database_url=url)
     event = Event(kind=1, content='PostgreSQL application round trip', tags=[])
     event.sign(Keys())

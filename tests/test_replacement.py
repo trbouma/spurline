@@ -186,3 +186,29 @@ def test_live_broadcast_suppresses_older_replacements(tmp_path):
         finally:
             await store.close()
     asyncio.run(run())
+
+
+def test_frequent_address_tag_keeps_scope_secondary_tags_and_tombstones(storage_factory):
+    from spurline.access import ReadScope
+
+    async def run():
+        store = storage_factory()
+        owner = "a" * 64
+        scope = ReadScope((37375,), frozenset([owner]))
+        filters = [{"authors": [owner], "kinds": [37375], "#d": ["lock"], "limit": 2}]
+        try:
+            for i in range(1, 40):
+                latest = event(i, i, 37375, [["d", "lock"]])
+                await store.save(latest)
+            secondary = event(40, 40, 37375, [["d", "other"], ["d", "lock"]])
+            await store.save(secondary)
+            await store.save(event(41, 41, 37375, [["d", "lock"]], "b" * 64))
+            assert await store.query(filters, read_scope=scope) == [secondary, latest]
+            assert await store.query(filters, read_scope=ReadScope((37375,))) == []
+            assert await store.query([dict(filters[0], until=38)], read_scope=scope) == []
+            await store.save(event(42, 42, 5, [["e", latest.id]]))
+            assert await store.query(filters, read_scope=scope) == [secondary]
+        finally:
+            await store.close()
+
+    asyncio.run(run())

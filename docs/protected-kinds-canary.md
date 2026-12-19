@@ -24,6 +24,25 @@ This is not the final general
 policy engine: membership, delegated readers, recipient rules and write grants
 are not implemented. Publication remains governed by existing signature rules.
 
+## Why the canary is 39991, not 30078
+
+[NIP-78](https://github.com/nostr-protocol/nips/blob/master/78.md) defines
+`30078` for addressable application data and `78` for multiple ordinary
+events. It recommends NIP-42 authentication before accepting or serving either
+kind and limiting reads to the authenticated author.
+
+[Acorn private records](https://trbouma.github.io/safebox-acorn/relay-authentication/)
+use the same addressable pattern with dedicated kinds: `37375` for encrypted
+records and `37376` for the encrypted catalog and state. Spurline can restrict
+reads of these kinds independently. It does not require AUTH for publication,
+and neither `78` nor `30078` is accepted in `SPURLINE_PROTECTED_KINDS`.
+
+The setting applies to a whole kind, not just a test account or a particular
+`d` tag. Using `30078` as a protection canary would change access for unrelated
+applications. Keep `39991` for the synthetic test. A pass validates that kind
+only. Check the advertised policy and test actual Acorn readers separately
+before restricting production records.
+
 ## Configure a separate instance
 
 ```sh
