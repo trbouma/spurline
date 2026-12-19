@@ -279,12 +279,13 @@ class PostgreSQLEventStore:
             # All OR branches see one consistent snapshot, without creating dictionary rows.
             if connection is None:
                 db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+            scope = read_scope.postgres(self._author_digest) if read_scope is not None else None
             for item in filters:
                 clauses = ["NOT EXISTS (SELECT 1 FROM sp_deletions d WHERE d.event_id=e.id AND d.author_id=e.author_id)",
                            "NOT EXISTS (SELECT 1 FROM sp_replacements r WHERE r.author_id=e.author_id AND r.kind=e.kind AND r.discriminator=e.discriminator AND r.event_id<>e.id)"]
                 params = []
-                if read_scope is not None:
-                    restriction, values = read_scope.postgres()
+                if scope is not None:
+                    restriction, values = scope
                     clauses.append(restriction)
                     params.extend(values)
                 if retention_now is not None:

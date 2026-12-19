@@ -324,3 +324,30 @@ def test_sqlite_namespace_upgrade_preserves_signed_data(tmp_path):
         assert upgraded.connection.execute('SELECT raw_json FROM events ORDER BY id').fetchall() == original
     finally:
         upgraded.close()
+
+
+def test_protected_reads_use_indexed_candidates_and_full_keys(postgres_url, monkeypatch):
+    from spurline.access import ReadScope
+
+    # All keys occupy the same test bucket. Visibility must still be exact.
+    monkeypatch.setattr('spurline.postgres.digest', lambda _: b'0' * 32)
+    store = PostgreSQLStorage(postgres_url).witness_store
+    try:
+        first, second, other = [
+            event(n, key=key * 32, kind=37375, tags=[['d', 'lock']])
+            for n, key in enumerate(['ab', 'cd', 'ef'], 1)
+        ]
+        public = event(4, kind=1)
+        for row in (first, second, other, public):
+            store.save(row)
+        scope = ReadScope((37375,), frozenset([first.pubkey, second.pubkey]))
+        predicate, params = scope.postgres(store._author_digest)
+        assert 'digest=ANY' in predicate
+        assert params[2] == [b'0' * 32] * 2
+        assert store.query([{'#d': ['lock']}], read_scope=scope) == [second, first]
+        assert store.query([{'ids': [other.id]}], read_scope=scope) == []
+        assert store.query([{'limit': 2}], read_scope=scope) == [public, second]
+        assert store.query([{}], read_scope=ReadScope((37375,))) == [public]
+        assert store.query([{}], read_scope=ReadScope((37375,), frozenset(['11'*32]))) == [public]
+    finally:
+        store.close()

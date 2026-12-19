@@ -45,7 +45,15 @@ class ReadScope:
             values.extend(sorted(self.authors))
         return f'(events.kind != ? AND (events.kind NOT IN ({placeholders}) OR {owner}))', values
 
-    def postgres(self):
-        return ("(e.kind<>%s AND (NOT (e.kind=ANY(%s)) OR e.author_id IN "
-                "(SELECT id FROM sp_authors WHERE profile='schnorr' AND key=ANY(%s))))",
-                [AUTH_KIND, list(self.protected_kinds), [bytes.fromhex(a) for a in sorted(self.authors)]])
+    def postgres(self, author_digest):
+        values = [AUTH_KIND, list(self.protected_kinds)]
+        owner = 'false'
+        if self.authors:
+            # Use the same index as author interning. A digest only narrows the
+            # candidates. The profile and full authenticated key decide access.
+            keys = sorted(self.authors)
+            owner = ("e.author_id IN (SELECT id FROM sp_authors "
+                     "WHERE digest=ANY(%s) AND profile='schnorr' AND key=ANY(%s))")
+            values.extend([[author_digest('schnorr', key) for key in keys],
+                           [bytes.fromhex(key) for key in keys]])
+        return f"(e.kind<>%s AND (NOT (e.kind=ANY(%s)) OR {owner}))", values

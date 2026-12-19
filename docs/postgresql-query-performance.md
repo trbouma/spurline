@@ -144,3 +144,34 @@ of 15 protected lock reads fell from 8.94 ms to 0.68 ms. A distinct tag went
 from 0.37 ms to 0.52 ms. The extra bounded probe has a cost on rare tags.
 These measurements cover the database lookup only. They cannot establish
 the source of latency in a deployed wallet or predict network response time.
+
+## Protected author lookups
+
+The PostgreSQL read scope previously searched the author dictionary by profile
+and key alone. The dictionary indexes the profile-qualified digest. A protected
+read could therefore scan the entire dictionary even when the event filter
+already identified one author. A query with no candidate events can skip that
+work, so an empty wallet is a poor benchmark for existing protected records.
+
+The read scope now uses the same digest function as author insertion. It still
+checks the full key and Schnorr profile against the authenticated identities
+before applying the result limit. Anonymous reads exclude protected records.
+No index build, migration or PostgreSQL configuration change is needed.
+
+A read-only plan comparison on PostgreSQL 17 with a synthetic absent key and
+about 1.18 million authors showed a parallel sequential scan taking 76.08 ms
+and an index scan taking 0.33 ms. These are individual permission subqueries,
+not relay round trips. Cache state and concurrent load affect these timings.
+
+A separate local comparison used 1,177,430 synthetic author rows, 2,400
+historical wallet records per wallet, authenticated Spurline, a disposable
+Clear mint and Acorn revision `404cd08`. With 35 ms simulated per relay
+operation and six withdrawals per version, median withdrawal time fell from
+1,228 ms to 936 ms. Median lock reads fell from 74 to 38 ms. Clear proof
+loading stayed near 76 ms. Proof and deletion reads need separate investigation
+if they remain slow on an existing wallet.
+
+After rollout, compare `acorn clear issue --timings` during planned withdrawals
+and sample changes in `pg_stat_user_tables.seq_tup_read` for `sp_authors`
+under comparable traffic. Keep token output private. Avoid attributing every
+scan to protected queries because prefix searches can also scan this table.
