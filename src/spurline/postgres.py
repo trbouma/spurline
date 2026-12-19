@@ -333,6 +333,16 @@ class PostgreSQLEventStore:
                     name = field[1:]
                     name_id = self._value(db, name)
                     literal_ids, author_ids = [], []
+                    # Wallet deletion checks can name many active proof events.
+                    # Resolve the literal set in one trip, retaining exact matching.
+                    if name == 'e' and len(values) > 1:
+                        raw = list({normalized_tag(name, value).encode('utf-8') for value in values})
+                        rows = db.execute(
+                            'SELECT id FROM sp_values WHERE digest=ANY(%s) AND value=ANY(%s)',
+                            ([digest(value) for value in raw], raw),
+                        )
+                        literal_ids = [row['id'] for row in rows]
+                        values = ()
                     for value in values:
                         reference = parse_author_reference(value) if name == 'p' else None
                         if reference:

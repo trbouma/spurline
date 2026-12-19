@@ -351,3 +351,20 @@ def test_protected_reads_use_indexed_candidates_and_full_keys(postgres_url, monk
         assert store.query([{}], read_scope=ReadScope((37375,), frozenset(['11'*32]))) == [public]
     finally:
         store.close()
+
+
+def test_batch_deletion_targets(storage_factory):
+    async def run():
+        store = storage_factory()
+        targets = [f'{n:064x}' for n in range(100, 228)]
+        rows = [event(n, kind=5, tags=[['e', targets[i]]]) for n, i in enumerate((0, 63, 127), 1)]
+        try:
+            for row in rows:
+                await store.save(row)
+            await store.save(event(4, kind=5, tags=[['e', 'ff'*32], ['x', targets[0]]]))
+            filters = {'kinds': [5], '#e': targets + targets[:1]}
+            assert await store.query([filters]) == rows[::-1]
+            assert await store.query([{'#e': targets[1:63]}]) == []
+        finally:
+            await store.close()
+    asyncio.run(run())

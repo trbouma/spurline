@@ -175,3 +175,17 @@ After rollout, compare `acorn clear issue --timings` during planned withdrawals
 and sample changes in `pg_stat_user_tables.seq_tup_read` for `sp_authors`
 under comparable traffic. Keep token output private. Avoid attributing every
 scan to protected queries because prefix searches can also scan this table.
+
+### Clear proof deletion filters
+
+Acorn can query kind 5 with up to 128 candidate event IDs in one
+`#e` filter. PostgreSQL resolves multiple normalized values in a single
+dictionary query, checking both the indexed digest and the exact bytes.
+Author, kind, tag name and result ordering still apply. No migration is required.
+
+On a disposable local database, a 128-ID miss fell from about 2.7 to
+1.5 ms (median of 15 warm reads). Five IDs took about 0.4 ms either way.
+To repeat, query one synthetic author with kind 5, limit 1024 and five
+then 128 distinct proof IDs. Discard three warmups per case. Measure relay
+transfer and wallet processing separately. The live Phase 9 Acorn test
+used the previous relay deployment and does not measure this server change.
